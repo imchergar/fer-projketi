@@ -39,6 +39,21 @@ class OrderResource extends JsonResource
             ] : null),
             'tickets' => TicketResource::collection($this->whenLoaded('tickets')),
             'created_at' => $this->created_at,
+            // Only present on a guest order - this is the secret the guest
+            // needs to come back to this page later (see the success-page
+            // redirect in public/assets/app.js). Never set for an order
+            // placed by a logged-in user.
+            'guest_token' => $this->when($this->guest_token !== null, $this->guest_token),
+            'buyer' => $this->when($this->buyer_type !== null, fn () => [
+                'type' => $this->buyer_type,
+                'first_name' => $this->first_name,
+                'last_name' => $this->last_name,
+                'email' => $this->email,
+                'phone' => $this->phone,
+                'address' => $this->address,
+                'company_name' => $this->company_name,
+                'oib' => $this->oib,
+            ]),
         ];
     }
 }

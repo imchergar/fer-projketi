@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Modules\ProfileEnricherRegistry;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use OpenApi\Attributes as OA;
 
 /**
  * Core CRM user management. This controller knows nothing about which
@@ -18,6 +19,16 @@ use Illuminate\Support\Facades\Hash;
  */
 class UserController extends Controller
 {
+    #[OA\Get(
+        path: '/users',
+        tags: ['Korisnici'],
+        security: [['sanctum' => []]],
+        parameters: [
+            new OA\Parameter(name: 'search', in: 'query', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'page', in: 'query', schema: new OA\Schema(type: 'integer')),
+        ],
+        responses: [new OA\Response(response: 200, description: 'Stranicirana lista korisnika')],
+    )]
     public function index(Request $request)
     {
         $users = User::query()
@@ -28,6 +39,23 @@ class UserController extends Controller
         return UserResource::collection($users);
     }
 
+    #[OA\Post(
+        path: '/users',
+        tags: ['Korisnici'],
+        security: [['sanctum' => []]],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['name', 'email', 'password'],
+            properties: [
+                new OA\Property(property: 'name', type: 'string', example: 'Ana Anić'),
+                new OA\Property(property: 'email', type: 'string', format: 'email'),
+                new OA\Property(property: 'password', type: 'string', format: 'password'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 201, description: 'Korisnik kreiran'),
+            new OA\Response(response: 422, description: 'Validacijska greška'),
+        ],
+    )]
     public function store(StoreUserRequest $request)
     {
         $user = User::create([
@@ -40,6 +68,14 @@ class UserController extends Controller
             ->setStatusCode(201);
     }
 
+    #[OA\Get(
+        path: '/users/{user}',
+        tags: ['Korisnici'],
+        security: [['sanctum' => []]],
+        description: 'Profil: osnovni podaci jezgre + sve što dodaju uključeni moduli (npr. "ticketing" s narudžbama/ulaznicama).',
+        parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 200, description: 'Profil korisnika + modul podaci')],
+    )]
     public function show(User $user, ProfileEnricherRegistry $registry)
     {
         return response()->json([
@@ -50,6 +86,18 @@ class UserController extends Controller
         ]);
     }
 
+    #[OA\Put(
+        path: '/users/{user}',
+        tags: ['Korisnici'],
+        security: [['sanctum' => []]],
+        parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        requestBody: new OA\RequestBody(content: new OA\JsonContent(properties: [
+            new OA\Property(property: 'name', type: 'string'),
+            new OA\Property(property: 'email', type: 'string', format: 'email'),
+            new OA\Property(property: 'password', type: 'string', format: 'password'),
+        ])),
+        responses: [new OA\Response(response: 200, description: 'Korisnik ažuriran')],
+    )]
     public function update(UpdateUserRequest $request, User $user)
     {
         $data = $request->safe()->only(['name', 'email']);
@@ -63,6 +111,13 @@ class UserController extends Controller
         return new UserResource($user);
     }
 
+    #[OA\Delete(
+        path: '/users/{user}',
+        tags: ['Korisnici'],
+        security: [['sanctum' => []]],
+        parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        responses: [new OA\Response(response: 204, description: 'Korisnik obrisan')],
+    )]
     public function destroy(User $user)
     {
         $user->delete();

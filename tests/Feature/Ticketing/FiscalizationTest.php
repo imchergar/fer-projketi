@@ -143,6 +143,28 @@ class FiscalizationTest extends TestCase
         $this->assertSame(FiscalizationStatus::Failed, $order->fresh()->fiscalization_status);
     }
 
+    /**
+     * Regression test: found by hand when a brand-new order's fiscalization
+     * failed instantly with zero attempts. Cause: WithoutOverlapping's lock
+     * never expired (expiresAfter defaulted to 0), so a lock abandoned by a
+     * worker that got hard-killed on $timeout (see docker-compose.yml) sat
+     * in Redis forever and permanently blocked every future order that
+     * happened to reuse the same numeric id after a reseed. The fix is an
+     * explicit expireAfter() in middleware() - assert it's actually set,
+     * since "it compiles" doesn't catch a typo'd method name here (the real
+     * one is expireAfter, not the more natural-sounding expiresAfter).
+     */
+    public function test_the_overlapping_lock_expires_instead_of_lasting_forever(): void
+    {
+        $job = new ReportOrderToFiscalizationJob(1);
+
+        $middleware = $job->middleware();
+
+        $this->assertNotEmpty($middleware);
+        $this->assertGreaterThan(0, $middleware[0]->expiresAfter);
+        $this->assertGreaterThanOrEqual($job->timeout, $middleware[0]->expiresAfter);
+    }
+
     public function test_fiscalization_status_is_visible_on_the_order_resource(): void
     {
         $order = $this->makeOrder(FiscalizationStatus::Success);

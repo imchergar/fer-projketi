@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureBasicAdminAuth;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -23,6 +24,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // is being resolved, before our render() callback below ever sees
         // an AuthenticationException to handle).
         $middleware->redirectGuestsTo(fn () => null);
+
+        // Shared by Swagger (config/l5-swagger.php) and the Ticketing
+        // module's admin panel - see EnsureBasicAdminAuth.
+        $middleware->alias(['admin.basic' => EnsureBasicAdminAuth::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Belt and braces: even with the above in place, Laravel's default

@@ -27,6 +27,40 @@ class AuthTest extends TestCase
             ->assertJson(['message' => 'Unauthenticated.']);
     }
 
+    public function test_anyone_can_self_register_without_being_logged_in(): void
+    {
+        $response = $this->postJson('/api/register', [
+            'name' => 'Ana Anić',
+            'email' => 'ana@example.com',
+            'password' => 'password123',
+        ]);
+
+        $response->assertCreated()->assertJsonStructure(['data' => ['user', 'token']]);
+        $this->assertDatabaseHas('users', ['email' => 'ana@example.com']);
+    }
+
+    public function test_registration_is_distinct_from_the_admin_only_user_creation_endpoint(): void
+    {
+        // POST /users is the CRM-operator CRUD endpoint and stays behind
+        // auth:sanctum - self-registration must not reuse it.
+        $this->postJson('/api/users', [
+            'name' => 'Ana Anić',
+            'email' => 'ana@example.com',
+            'password' => 'password123',
+        ])->assertUnauthorized();
+    }
+
+    public function test_registration_rejects_a_duplicate_email(): void
+    {
+        $user = User::factory()->create();
+
+        $this->postJson('/api/register', [
+            'name' => 'Netko',
+            'email' => $user->email,
+            'password' => 'password123',
+        ])->assertUnprocessable();
+    }
+
     public function test_user_can_log_in_and_receive_a_token(): void
     {
         $user = User::factory()->create(['password' => bcrypt('password123')]);

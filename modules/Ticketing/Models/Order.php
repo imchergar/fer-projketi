@@ -27,7 +27,22 @@ class Order extends Model
         'fiscalization_attempts',
         'fiscalization_confirmation_number',
         'fiscalized_at',
+        // Guest checkout only - null for orders placed by a logged-in user.
+        'buyer_type',
+        'first_name',
+        'last_name',
+        'email',
+        'phone',
+        'address',
+        'company_name',
+        'oib',
+        'guest_token',
     ];
+
+    public function isGuestOrder(): bool
+    {
+        return $this->guest_token !== null;
+    }
 
     protected function casts(): array
     {

@@ -19,7 +19,7 @@ class UiTest extends TestCase
         $response = $this->get('/');
 
         $response->assertOk()
-            ->assertSee('CRM', false)
+            ->assertSee('Fer', false)
             ->assertSee('eventsGrid', false)
             ->assertSee('loginBtn', false)
             ->assertSee('assets/app.js', false)
@@ -30,5 +30,18 @@ class UiTest extends TestCase
     {
         $this->assertFileExists(public_path('assets/app.js'));
         $this->assertFileExists(public_path('assets/app.css'));
+    }
+
+    /**
+     * The redirect-based payment flow (router() in app.js) needs all three
+     * pages to actually be navigable - they all serve the same shell, but
+     * a typo in routes/web.php would 404 one of them silently until someone
+     * clicked through the flow by hand.
+     */
+    public function test_all_payment_flow_pages_are_navigable(): void
+    {
+        foreach (['/placanje', '/placanje/uspjeh', '/placanje/otkazano'] as $path) {
+            $this->get($path)->assertOk()->assertSee('paymentPage', false);
+        }
     }
 }

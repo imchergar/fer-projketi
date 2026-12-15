@@ -34,12 +34,20 @@ class TicketPurchaseService
      * risk they bring under heavy contention) while still being 100%
      * correct for any number of concurrent buyers.
      *
+     * $buyer, when given, records who actually placed a guest order (no
+     * CRM login) - see Modules\Ticketing\Http\Controllers\GuestOrderController.
+     * $user still always gets set (found-or-created by email) so every
+     * order - guest or not - stays tied to a CRM user, same as the core
+     * assignment's "korisnik uvijek ostaje isti" principle.
+     *
+     * @param  array{buyer_type: string, first_name: string, last_name: string, email: string, phone: string, address: string, company_name?: string, oib?: string}|null  $buyer
+     *
      * @throws SoldOutException when there aren't enough tickets left
      * @throws PaymentVerificationException if the gateway's signature doesn't check out
      */
-    public function purchase(User $user, Event $event, int $quantity): Order
+    public function purchase(User $user, Event $event, int $quantity, ?array $buyer = null): Order
     {
-        return DB::transaction(function () use ($user, $event, $quantity) {
+        return DB::transaction(function () use ($user, $event, $quantity, $buyer) {
             $updated = DB::table('ticketing_events')
                 ->where('id', $event->id)
                 ->whereRaw('tickets_sold + ? <= capacity', [$quantity])
@@ -60,6 +68,7 @@ class TicketPurchaseService
                 'status' => OrderStatus::Paid,
                 'fiscalization_status' => FiscalizationStatus::Pending,
                 'fiscalization_attempts' => 0,
+                ...($buyer ? [...$buyer, 'guest_token' => Str::random(40)] : []),
             ]);
 
             $this->chargeAndVerify($order);

@@ -100,18 +100,48 @@
 
     async function boot() {
         updateAuthUI();
-        await detectTicketingModule();
-        loadEvents();
 
-        if (!state.token) return;
+        if (state.token) {
+            try {
+                state.me = (await api('/me')).data;
+                updateAuthUI();
+            } catch (e) {
+                // api() already logged us out on a 401
+            }
+        }
 
-        try {
-            state.me = (await api('/me')).data;
-            updateAuthUI();
-            loadUsers();
-            loadProfile();
-        } catch (e) {
-            // api() already logged us out on a 401
+        router();
+    }
+
+    // ---------------------------------------------------------------------
+    // Router - /placanje, /placanje/uspjeh and /placanje/otkazano are real,
+    // separately-navigated pages (see routes/web.php), not a modal, so the
+    // payment step mirrors a redirect-based gateway (Stripe Checkout,
+    // WSPay, CorvusPay): the browser is actually sent to a payment page,
+    // then redirected to a done/cancelled page depending on outcome.
+    // ---------------------------------------------------------------------
+    function router() {
+        const path = window.location.pathname.replace(/\/+$/, '') || '/';
+        const params = new URLSearchParams(window.location.search);
+
+        document.getElementById('homePage').classList.toggle('hidden', path !== '/');
+        document.getElementById('paymentPage').classList.toggle('hidden', path === '/');
+        ['paymentCheckout', 'paymentDone', 'paymentCancelled'].forEach((id) =>
+            document.getElementById(id).classList.add('hidden'));
+
+        if (path === '/') {
+            detectTicketingModule();
+            loadEvents();
+            if (state.token) { loadUsers(); loadProfile(); }
+            return;
+        }
+
+        if (path === '/placanje') {
+            renderPaymentCheckout(params.get('event'), parseInt(params.get('quantity'), 10) || 1);
+        } else if (path === '/placanje/uspjeh') {
+            renderPaymentDone(params.get('order'), params.get('guest_token'));
+        } else if (path === '/placanje/otkazano') {
+            renderPaymentCancelled(params.get('reason'));
         }
     }
 
@@ -366,14 +396,12 @@
         const eventId = e.target.dataset.buy;
         if (!eventId) return;
 
-        if (!state.token) {
-            openLoginModal();
-            toast('Prijavite se da biste kupili ulaznice.');
-            return;
-        }
-
+        // Real browser navigation to a dedicated payment page - not a
+        // modal - mirroring a redirect-based gateway. The checkout page
+        // itself offers login/register/guest when not already signed in
+        // (see renderGuestOrAuthChoice()), so no login gate here.
         const qty = parseInt(document.getElementById(`qty-${eventId}`).value, 10) || 1;
-        openCheckout(eventId, qty);
+        window.location.href = `/placanje?event=${eventId}&quantity=${qty}`;
     });
 
     document.getElementById('newEventBtn').addEventListener('click', openEventForm);
@@ -418,47 +446,267 @@
         });
     }
 
-    // "Payment" UI: a checkout modal that calls the purchase endpoint
-    // (payment itself is simulated server-side, but produces a signed
-    // transaction record - see showReceipt) and then polls the order so
-    // the asynchronous fiscalization status is visible updating live,
-    // right in front of the person testing it.
-    function openCheckout(eventId, quantity) {
-        openModal(`
-            <h2>Kupnja ulaznica</h2>
-            <p>Količina: <strong>${quantity}</strong></p>
-            <div id="checkoutBody">
-                <button type="button" class="btn btn-primary btn-block" id="payBtn">Plati (simulirano)</button>
-                <p class="error hidden" id="checkoutError"></p>
-            </div>
-            <div class="modal-actions">
-                <button type="button" class="btn" id="checkoutClose">Zatvori</button>
-            </div>
-        `);
-        document.getElementById('checkoutClose').addEventListener('click', closeModal);
+    // ---------------------------------------------------------------------
+    // Payment pages (/placanje, /placanje/uspjeh, /placanje/otkazano) -
+    // real pages the browser navigates to, not a modal. Payment itself is
+    // simulated server-side, but still produces a signed transaction
+    // record (see README "Plaćanje"); the done page polls the order so the
+    // asynchronous fiscalization status is visible updating live.
+    // ---------------------------------------------------------------------
+    async function renderPaymentCheckout(eventId, quantity) {
+        const container = document.getElementById('paymentCheckout');
+        const body = document.getElementById('paymentCheckoutBody');
+        container.classList.remove('hidden');
+
+        if (!eventId) {
+            window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent('Nema odabranog događaja.');
+            return;
+        }
+
+        body.innerHTML = `<p class="muted">Učitavanje…</p>`;
+
+        let event;
+        try {
+            event = (await api(`/events/${eventId}`)).data;
+        } catch (err) {
+            window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent(err.message);
+            return;
+        }
+
+        const total = event.price * quantity;
+        const summaryHtml = `
+            <p class="muted">Narudžba za:</p>
+            <p><strong>${escapeHtml(event.name)}</strong> &times; ${quantity}</p>
+            <div class="receipt-total">${formatMoney(total)}</div>
+        `;
+
+        if (state.token) {
+            renderAuthenticatedPay(body, eventId, quantity, summaryHtml, total);
+        } else {
+            renderGuestOrAuthChoice(body, eventId, quantity, summaryHtml, total);
+        }
+    }
+
+    function renderAuthenticatedPay(body, eventId, quantity, summaryHtml, total) {
+        body.innerHTML = `
+            ${summaryHtml}
+            <p class="muted">Kartica se ne traži - plaćanje je simulirano, ali se generira i
+               potpisuje stvarni transakcijski zapis (vidi README).</p>
+            <button type="button" class="btn btn-primary btn-block" id="payBtn">Plati ${formatMoney(total)}</button>
+            <button type="button" class="btn btn-block" id="payCancelBtn" style="margin-top:8px">Odustani</button>
+            <p class="error hidden" id="checkoutError"></p>
+        `;
+
+        document.getElementById('payCancelBtn').addEventListener('click', () => {
+            // User-initiated cancel before paying - nothing was ever
+            // charged, so there's no order to reference.
+            window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent('Kupac je odustao od plaćanja.');
+        });
+
         document.getElementById('payBtn').addEventListener('click', async (e) => {
             e.target.disabled = true;
             e.target.textContent = 'Obrada…';
             try {
                 const res = await api(`/events/${eventId}/purchase`, { method: 'POST', body: { quantity } });
-                showReceipt(res.data);
-                loadEvents();
-                loadProfile();
+                window.location.href = '/placanje/uspjeh?order=' + res.data.id;
             } catch (err) {
-                const el = document.getElementById('checkoutError');
-                el.textContent = err.message;
-                el.classList.remove('hidden');
-                e.target.disabled = false;
-                e.target.textContent = 'Plati (simulirano)';
+                // Sold out, validation error, payment verification failure,
+                // session expired, etc. - all land on the cancelled page.
+                window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent(err.message);
             }
         });
     }
 
-    function showReceipt(order) {
+    // Not logged in: offer the three real-world checkout paths - log in
+    // (returning customer), register (new account), or continue as a
+    // guest with just enough details to deliver the e-ticket and issue a
+    // valid receipt (see modules/Ticketing/Http/Requests/GuestPurchaseTicketsRequest.php).
+    function renderGuestOrAuthChoice(body, eventId, quantity, summaryHtml, total) {
+        body.innerHTML = `
+            ${summaryHtml}
+            <div class="choice-tabs">
+                <button type="button" class="choice-tab active" data-choice="guest">Nastavi kao gost</button>
+                <button type="button" class="choice-tab" data-choice="login">Prijava</button>
+                <button type="button" class="choice-tab" data-choice="register">Registracija</button>
+            </div>
+            <div id="choicePane"></div>
+        `;
+
+        const pane = document.getElementById('choicePane');
+        const showGuest = () => {
+            pane.innerHTML = guestFormHtml(total);
+            wireGuestForm(eventId, quantity, total);
+        };
+        const showLogin = () => {
+            pane.innerHTML = `
+                <form id="inlineLoginForm">
+                    <label>Email<input type="email" name="email" required autocomplete="username"></label>
+                    <label>Lozinka<input type="password" name="password" required autocomplete="current-password"></label>
+                    <p class="error hidden" id="inlineAuthError"></p>
+                    <button type="submit" class="btn btn-primary btn-block">Prijavi se i plati</button>
+                </form>
+                <p class="muted">Demo korisnik: <code>demo@example.com</code> / <code>password</code></p>
+            `;
+            document.getElementById('inlineLoginForm').addEventListener('submit', (e) => {
+                e.preventDefault();
+                const form = new FormData(e.target);
+                submitInlineAuth('/login', {
+                    email: form.get('email'),
+                    password: form.get('password'),
+                }, body, eventId, quantity, summaryHtml, total);
+            });
+        };
+        const showRegister = () => {
+            pane.innerHTML = `
+                <form id="inlineRegisterForm">
+                    <label>Ime i prezime<input type="text" name="name" required></label>
+                    <label>Email<input type="email" name="email" required autocomplete="email"></label>
+                    <label>Lozinka<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+                    <p class="error hidden" id="inlineAuthError"></p>
+                    <button type="submit" class="btn btn-primary btn-block">Registriraj se i plati</button>
+                </form>
+            `;
+            document.getElementById('inlineRegisterForm').addEventListener('submit', (e) => {
+                e.preventDefault();
+                const form = new FormData(e.target);
+                submitInlineAuth('/register', {
+                    name: form.get('name'),
+                    email: form.get('email'),
+                    password: form.get('password'),
+                }, body, eventId, quantity, summaryHtml, total);
+            });
+        };
+
+        body.querySelectorAll('.choice-tab').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                body.querySelectorAll('.choice-tab').forEach((b) => b.classList.remove('active'));
+                btn.classList.add('active');
+                ({ guest: showGuest, login: showLogin, register: showRegister })[btn.dataset.choice]();
+            });
+        });
+
+        showGuest();
+    }
+
+    async function submitInlineAuth(path, payload, body, eventId, quantity, summaryHtml, total) {
+        const errorEl = document.getElementById('inlineAuthError');
+        errorEl.classList.add('hidden');
+
+        try {
+            const res = await api(path, { method: 'POST', body: payload });
+            state.token = res.data.token;
+            state.me = res.data.user;
+            localStorage.setItem('token', state.token);
+            updateAuthUI();
+            toast(`Dobrodošli, ${state.me.name}.`, 'success');
+            renderAuthenticatedPay(body, eventId, quantity, summaryHtml, total);
+        } catch (err) {
+            errorEl.textContent = err.message;
+            errorEl.classList.remove('hidden');
+        }
+    }
+
+    function guestFormHtml(total) {
+        return `
+            <form id="guestForm">
+                <div class="buyer-type-toggle">
+                    <label><input type="radio" name="buyer_type" value="individual" checked> Fizička osoba</label>
+                    <label><input type="radio" name="buyer_type" value="business"> Poslovni subjekt</label>
+                </div>
+                <label>Ime<input name="first_name" required></label>
+                <label>Prezime<input name="last_name" required></label>
+                <label>Email<input type="email" name="email" required></label>
+                <label>Broj mobitela<input name="phone" required placeholder="+385 91 234 5678"></label>
+                <label>Adresa stanovanja<input name="address" required placeholder="Ulica i broj, grad"></label>
+                <div id="businessFields" class="hidden">
+                    <label>Naziv tvrtke<input name="company_name"></label>
+                    <label>OIB tvrtke<input name="oib" maxlength="11" placeholder="11 znamenki"></label>
+                </div>
+                <p class="error hidden" id="guestFormError"></p>
+                <button type="submit" class="btn btn-primary btn-block">Plati ${formatMoney(total)}</button>
+            </form>
+        `;
+    }
+
+    function wireGuestForm(eventId, quantity, total) {
+        const form = document.getElementById('guestForm');
+        const businessFields = document.getElementById('businessFields');
+
+        form.querySelectorAll('input[name="buyer_type"]').forEach((radio) => {
+            radio.addEventListener('change', () => {
+                const isBusiness = form.buyer_type.value === 'business';
+                businessFields.classList.toggle('hidden', !isBusiness);
+                form.company_name.required = isBusiness;
+                form.oib.required = isBusiness;
+            });
+        });
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const data = new FormData(form);
+            const errorEl = document.getElementById('guestFormError');
+            errorEl.classList.add('hidden');
+
+            const submitBtn = form.querySelector('button[type="submit"]');
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Obrada…';
+
+            try {
+                const res = await api(`/events/${eventId}/purchase-guest`, {
+                    method: 'POST',
+                    body: {
+                        quantity,
+                        buyer_type: data.get('buyer_type'),
+                        first_name: data.get('first_name'),
+                        last_name: data.get('last_name'),
+                        email: data.get('email'),
+                        phone: data.get('phone'),
+                        address: data.get('address'),
+                        company_name: data.get('company_name') || undefined,
+                        oib: data.get('oib') || undefined,
+                    },
+                });
+                const order = res.data;
+                window.location.href = `/placanje/uspjeh?order=${order.id}`
+                    + (order.guest_token ? `&guest_token=${encodeURIComponent(order.guest_token)}` : '');
+            } catch (err) {
+                errorEl.textContent = err.message;
+                errorEl.classList.remove('hidden');
+                submitBtn.disabled = false;
+                submitBtn.textContent = `Plati ${formatMoney(total)}`;
+            }
+        });
+    }
+
+    async function renderPaymentDone(orderId, guestToken) {
+        const container = document.getElementById('paymentDone');
+        const body = document.getElementById('paymentDoneBody');
+        container.classList.remove('hidden');
+
+        if (!orderId) {
+            window.location.href = '/';
+            return;
+        }
+
+        let order;
+        try {
+            order = (await api(orderPath(orderId, guestToken))).data;
+        } catch (err) {
+            body.innerHTML = `<p class="error">${escapeHtml(err.message)}</p>`;
+            return;
+        }
+
         const p = order.payment;
-        document.getElementById('checkoutBody').innerHTML = `
-            <p class="muted">Narudžba #${order.id} — plaćanje uspješno (simulirano).</p>
+        const b = order.buyer;
+        body.innerHTML = `
+            <p class="muted">Narudžba #${order.id}</p>
             <div class="receipt-total">${formatMoney(order.total_price)}</div>
+            ${b ? `
+                <div class="payment-box">
+                    <div>${b.type === 'business' ? escapeHtml(b.company_name) + ' (OIB ' + escapeHtml(b.oib) + ')' : escapeHtml(b.first_name + ' ' + b.last_name)}</div>
+                    <div class="muted">${escapeHtml(b.email)} · ${escapeHtml(b.phone)}</div>
+                </div>
+            ` : ''}
             ${p ? `
                 <div class="payment-box">
                     <div>${p.method.toUpperCase()} •••• ${escapeHtml(p.card_last4)}</div>
@@ -473,11 +721,27 @@
                 <span id="fiscStatus">${fiscalizationBadge(order.fiscalization.status)}</span>
                 <span class="muted" id="fiscHint">Prijava vanjskom fiskalnom servisu je u tijeku u pozadini…</span>
             </div>
+            ${guestToken ? `<p class="muted" style="margin-top:14px">Sačuvajte ovu poveznicu - vraća vas na ovu potvrdu: <br><code>${escapeHtml(window.location.href)}</code></p>` : ''}
         `;
-        pollFiscalization(order.id);
+        pollFiscalization(order.id, guestToken);
     }
 
-    async function pollFiscalization(orderId, attempt = 0) {
+    function renderPaymentCancelled(reason) {
+        document.getElementById('paymentCancelled').classList.remove('hidden');
+        document.getElementById('paymentCancelledBody').innerHTML = `
+            <p class="muted">${reason ? escapeHtml(reason) : 'Plaćanje nije dovršeno.'}</p>
+            <p class="muted">Ništa nije naplaćeno - nijedna ulaznica nije rezervirana.</p>
+        `;
+    }
+
+    // A guest has no session, so ownership of their own order is proven by
+    // a secret token in the URL instead (see OrderController::show) -
+    // appended as a query param on every fetch of that order.
+    function orderPath(orderId, guestToken) {
+        return guestToken ? `/orders/${orderId}?guest_token=${encodeURIComponent(guestToken)}` : `/orders/${orderId}`;
+    }
+
+    async function pollFiscalization(orderId, guestToken, attempt = 0) {
         // Budget comfortably covers the worst case from config/ticketing.php:
         // backoff_seconds sums to 110s across 5 attempts, plus up to
         // request_timeout_seconds (8s) per attempt - ~70 * 3s gives headroom
@@ -486,14 +750,14 @@
         if (attempt > 70) return;
         let order;
         try {
-            const res = await api(`/orders/${orderId}`);
+            const res = await api(orderPath(orderId, guestToken));
             order = res.data;
         } catch (e) {
             return;
         }
 
         const statusEl = document.getElementById('fiscStatus');
-        if (!statusEl) return; // modal was closed
+        if (!statusEl) return; // navigated away
 
         statusEl.innerHTML = fiscalizationBadge(order.fiscalization.status);
 
@@ -504,7 +768,7 @@
             document.getElementById('fiscHint').textContent =
                 'Fiskalizacija nije uspjela nakon više pokušaja.';
         } else {
-            setTimeout(() => pollFiscalization(orderId, attempt + 1), 3000);
+            setTimeout(() => pollFiscalization(orderId, guestToken, attempt + 1), 3000);
         }
     }
 

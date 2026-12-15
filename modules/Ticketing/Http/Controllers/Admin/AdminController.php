@@ -1,0 +1,121 @@
+<?php
+
+namespace Modules\Ticketing\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Modules\Ticketing\Enums\FiscalizationStatus;
+use Modules\Ticketing\Enums\OrderStatus;
+use Modules\Ticketing\Jobs\ReportOrderToFiscalizationJob;
+use Modules\Ticketing\Models\Event;
+use Modules\Ticketing\Models\Order;
+
+/**
+ * Operator-facing dashboard for the Ticketing module - metrics per event,
+ * order management (storno), and manually re-triggering fiscalization.
+ * Protected by HTTP Basic Auth (see EnsureBasicAdminAuth), not Sanctum: an
+ * operator isn't a CRM customer. Lives entirely inside the module like
+ * everything else here - the core has no idea this exists.
+ */
+class AdminController extends Controller
+{
+    public function dashboard()
+    {
+        $events = Event::query()
+            ->withCount(['orders as paid_orders_count' => fn ($q) => $q->where('status', OrderStatus::Paid)])
+            ->get()
+            ->map(function (Event $event) {
+                $paidOrders = $event->orders()->where('status', OrderStatus::Paid)->get();
+
+                return (object) [
+                    'event' => $event,
+                    'orders_count' => $paidOrders->count(),
+                    'revenue' => $paidOrders->sum('total_price'),
+                    'fiscalization' => collect(FiscalizationStatus::cases())
+                        ->mapWithKeys(fn ($status) => [
+                            $status->value => $paidOrders->where('fiscalization_status', $status)->count(),
+                        ]),
+                ];
+            });
+
+        $allPaidOrders = Order::where('status', OrderStatus::Paid)->get();
+
+        $overview = (object) [
+            'events_count' => $events->count(),
+            'orders_count' => $allPaidOrders->count(),
+            'revenue' => $allPaidOrders->sum('total_price'),
+            'tickets_sold' => $events->sum(fn ($row) => $row->event->tickets_sold),
+            'fiscalization_failed' => $allPaidOrders->where('fiscalization_status', FiscalizationStatus::Failed)->count(),
+            'fiscalization_success' => $allPaidOrders->where('fiscalization_status', FiscalizationStatus::Success)->count(),
+            'fiscalization_pending' => $allPaidOrders->whereIn('fiscalization_status', [
+                FiscalizationStatus::Pending, FiscalizationStatus::InProgress,
+            ])->count(),
+            'avg_fiscalization_attempts' => round($allPaidOrders->avg('fiscalization_attempts') ?? 0, 2),
+        ];
+
+        return view('ticketing::admin.dashboard', ['events' => $events, 'overview' => $overview]);
+    }
+
+    public function orders(Request $request)
+    {
+        $orders = Order::query()
+            ->with(['user', 'event', 'payment'])
+            ->when($request->query('event_id'), fn ($q, $id) => $q->where('event_id', $id))
+            ->when($request->query('fiscalization_status'), fn ($q, $status) => $q->where('fiscalization_status', $status))
+            ->latest()
+            ->paginate(25)
+            ->withQueryString();
+
+        return view('ticketing::admin.orders', [
+            'orders' => $orders,
+            'events' => Event::orderBy('name')->get(),
+            'statuses' => FiscalizationStatus::cases(),
+        ]);
+    }
+
+    /**
+     * Storno: releases the reserved tickets back to the event's pool and
+     * marks the order cancelled. Does NOT retroactively alter a fiscal
+     * record that already succeeded - see README "Pretpostavke i namjerno
+     * otvorena pitanja" for why that needs a separate storno receipt
+     * instead, which this intentionally does not fabricate.
+     */
+    public function cancel(Order $order)
+    {
+        if ($order->status === OrderStatus::Cancelled) {
+            return back()->with('admin_status', "Narudžba #{$order->id} je već stornirana.");
+        }
+
+        DB::transaction(function () use ($order) {
+            DB::table('ticketing_events')
+                ->where('id', $order->event_id)
+                ->decrement('tickets_sold', $order->quantity);
+
+            $order->update(['status' => OrderStatus::Cancelled]);
+        });
+
+        $message = "Narudžba #{$order->id} stornirana, {$order->quantity} ulaznica vraćeno u ponudu.";
+
+        if ($order->fiscalization_status === FiscalizationStatus::Success) {
+            $message .= ' Upozorenje: narudžba je već bila fiskalizirana - ovo ne poništava fiskalni zapis, potreban je zaseban storno račun.';
+        }
+
+        return back()->with('admin_status', $message);
+    }
+
+    /**
+     * Manually re-trigger fiscalization. Safe to click on any order,
+     * including an already-successful one: the job's own idempotency guard
+     * (ReportOrderToFiscalizationJob::handle()) makes that a no-op rather
+     * than a duplicate fiscal report - the "blagajna" (the mock gateway +
+     * job) genuinely supports a safe resend, this isn't just a button that
+     * happens not to break anything.
+     */
+    public function resendFiscalization(Order $order)
+    {
+        ReportOrderToFiscalizationJob::dispatch($order->id);
+
+        return back()->with('admin_status', "Fiskalizacija ponovno poslana u red za narudžbu #{$order->id}.");
+    }
+}

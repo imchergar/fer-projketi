@@ -20,6 +20,11 @@ docker compose exec app php artisan db:seed
   čisti klijent nad `/api/*` - nije dio ocjenjivane arhitekture, samo olakšava
   ručno isprobavanje onoga što API radi.
 - API: `http://localhost:8000/api`
+- API dokumentacija (Swagger/OpenAPI): `http://localhost:8000/api/documentation`
+  - Basic Auth: `admin` / `admin` (konfigurabilno, `ADMIN_BASIC_USER` /
+    `ADMIN_BASIC_PASSWORD`) - vidi "Admin panel i API docs" ispod.
+- Admin panel (Ticketing modul): `http://localhost:8000/admin/ticketing` -
+  isti admin/admin.
 - Demo korisnik: `demo@example.com` / `password`
 - `docker compose up` diže: `app` (migrira pa servira na :8000), `queue-worker`
   (procesira fiskalizaciju), `mysql`, `redis`. MySQL/Redis portovi prema hostu
@@ -58,12 +63,15 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-31 test, fokus na: auth (uključujući regresiju za 500 bez Accept headera -
-vidi "Napomene" ispod), CRUD/pretraga korisnika, javno pregledavanje
-događaja, **prodaja zadnje ulaznice pod konkurencijom**, **fiskalizacija se
-nikad ne šalje dvaput**, retry/backoff, **plaćanje - potpis se stvarno
-provjerava** (uključujući test da krivotvoren payload pada na provjeri),
-profil koji povlači podatke iz modula, i dimni test da se UI stranica renda.
+54 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
+**fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
+WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
+retry/backoff, **plaćanje - potpis se stvarno provjerava** (test da
+krivotvoren payload pada na provjeri), **kupnja bez računa** (gost,
+poslovni subjekt, OIB validacija, pristup narudžbi preko guest_token),
+admin panel i Swagger docs (Basic Auth), profil koji povlači podatke iz
+modula, i dimni test da se UI stranice rendaju.
 
 UI (`public/assets/app.js`) namjerno nema vlastite automatske testove izvan
 tog dimnog testa: to je tanak, bezstanišan klijent nad već opsežno testiranim
@@ -209,6 +217,48 @@ Zamjena za pravi gateway kasnije = jedan binding u
 `TicketingServiceProvider::register()` (`PaymentGatewayInterface`), bez
 dodirivanja `TicketPurchaseService`-a.
 
+## Plaćanje kao prave stranice (redirect flow) + kupnja bez računa
+
+Klik na "Kupi" ne otvara modal - browser stvarno navigira na `/placanje`
+(vidi `routes/web.php` + `router()` u `public/assets/app.js`), isto kao kod
+pravih redirect-based gatewaya (Stripe Checkout, WSPay, CorvusPay). Nakon
+plaćanja, browser se šalje na `/placanje/uspjeh?order=ID` ili
+`/placanje/otkazano?reason=...` - otkazivanje prije plaćanja, rasprodano,
+neuspjela verifikacija potpisa i istekla sesija svi vode na istu cancel
+stranicu, svaki sa svojim razlogom.
+
+Na `/placanje`, ako posjetitelj nije prijavljen, nudi se izbor:
+
+- **Prijava** - postojeći račun.
+- **Registracija** - `POST /api/register` (jezgra, javno) - namjerno
+  odvojeno od `POST /api/users`, koji ostaje CRM-operaterska, prijavom
+  zaštićena radnja za ručno dodavanje korisnika. Nakon registracije kupac
+  je odmah prijavljen (token) i nastavlja kao autentificirani kupac.
+- **Nastavi kao gost** - bez lozinke, bez sesije. Traži minimalne podatke:
+  ime, prezime, email, broj mobitela, adresa stanovanja - plus, za
+  poslovni subjekt, naziv tvrtke i OIB (s pravom MOD 11-10 kontrolnom
+  znamenkom - `Modules\Ticketing\Rules\ValidOib`, isti algoritam kao
+  Porezna uprava; provjerava samo format, ne postoji li OIB stvarno u
+  sustavu Porezne uprave - to bi tražilo poziv na vanjski državni servis).
+
+Gost svejedno dobiva CRM korisnika iza kulisa
+(`User::firstOrCreate(['email' => ...], [..., 'password' => Hash::make(Str::random(40))])`
+u `OrderController::purchaseAsGuest()`) - lozinka je nasumična i nikad se
+ne otkriva, pa se gost ne može njome prijaviti
+(`GuestCheckoutTest::test_the_guest_purchase_creates_no_password...`).
+Jezgrin princip "korisnik uvijek ostaje isti" (iz izvornog zadatka) time
+vrijedi i za kupce koji nikad nisu kreirali račun - isti email pri drugoj
+gost-kupnji ponovno koristi istog korisnika, ne stvara duplikat.
+
+Gost nema sesiju da dokaže da je njegova narudžba njegova, pa
+`POST /events/{id}/purchase-guest` u odgovoru vraća i `guest_token`
+(nasumičan, 40 znakova) - ugrađen u redirect URL
+(`/placanje/uspjeh?order=X&guest_token=Y`). `GET /orders/{id}` prihvaća
+**ili** prijavljenog vlasnika **ili** ispravan `guest_token` u query
+stringu (`hash_equals`, vidi `OrderController::show()`) - ta ruta zato
+namjerno nije pod `auth:sanctum` middlewareom, provjera vlasništva radi se
+ručno unutra jer postoje dva različita valjana načina da se dokaže.
+
 ## Fiskalizacija: asinkrono, idempotentno, s ograničenim brojem pokušaja
 
 `Modules\Ticketing\Jobs\ReportOrderToFiscalizationJob` se dispatcha
@@ -297,6 +347,40 @@ Dva nalaza vrijedna spomena:
    potvrdu za prvu. `POST /events/{id}/purchase` trenutno nema takav
    mehanizam - vidi "Što bih napravio dalje".
 
+## Admin panel i API docs
+
+Dvije operaterske površine, obje iza istog HTTP Basic Auth-a
+(`admin`/`admin`, konfigurabilno preko `ADMIN_BASIC_USER` /
+`ADMIN_BASIC_PASSWORD`), namjerno **neovisne o Sanctumu** -
+`App\Http\Middleware\EnsureBasicAdminAuth`. Operater nije CRM kupac; nema
+smisla modelirati dijeljenu operatersku lozinku kao redak u tablici
+korisnika.
+
+- **`/api/documentation`** - Swagger UI generiran iz `#[OA\...]` atributa
+  na kontrolerima (`darkaonline/l5-swagger`). Raw spec (`/docs`) je
+  jednako zaštićen - API površina se ne objavljuje javno.
+- **`/admin/ticketing`** - živi unutar Ticketing modula
+  (`modules/Ticketing/Http/Controllers/Admin/AdminController.php`),
+  registriran iz `TicketingServiceProvider::boot()` - jezgra ni ovdje ne
+  zna da modul (ili njegov admin panel) postoji. Dvije stranice:
+  - **Pregled** - prihod, prodane ulaznice i raspodjela statusa
+    fiskalizacije (uspješno/u obradi/neuspjelo) po događaju i ukupno -
+    "koliko je poremećaja bilo" u jednom pogledu.
+  - **Narudžbe** - sve narudžbe (filtrirano po događaju/statusu
+    fiskalizacije), s dvije akcije:
+    - **Storniraj** - vraća ulaznice u ponudu
+      (`AdminController::cancel()`); ako je narudžba već uspješno
+      fiskalizirana, prikazuje upozorenje umjesto da se pretvara da je
+      poništila fiskalni zapis (vidi otvoreno pitanje o storno računu
+      ispod - ovo ga ne rješava, samo ga ne skriva).
+    - **Pošalji ponovno** - ručno redispatcha
+      `ReportOrderToFiscalizationJob`. Sigurno za klik na bilo koju
+      narudžbu, uključujući već uspješnu: idempotency guard u
+      `handle()` (isti koji brani dvostruku prijavu općenito) je taj koji
+      sprječava duplu fiskalizaciju, ne admin kontroler - "blagajna"
+      (mock + job) stvarno podržava siguran resend, ovo nije gumb koji
+      slučajno ne pokvari ništa.
+
 ## Pretpostavke i namjerno otvorena pitanja
 
 **Što se događa s narudžbama/ulaznicama kad se modul isključi?**
@@ -364,3 +448,10 @@ jezgra zna tko je taj modul.
   neovisno o Dockeru - brzo se pokreću i izolirani su, dok Docker okruženje
   (MySQL + Redis) ostaje "istina" za stvarno ponašanje pod opterećenjem
   (vidi `scripts/concurrency-check.sh`).
+- `darkaonline/l5-swagger` dodan samo za API docs (vidi "Admin panel i API
+  docs") - čisto razvojni alat, ne dodiruje `/api/*` ponašanje.
+- "Fer Projekti d.o.o." u zaglavlju/footeru je izmišljen naziv isključivo
+  za vizualni identitet ovog demo projekta (lokalno, nejavno) - nisu
+  generirani lažni OIB/IBAN/matični broj za tu tvrtku jer bi to značilo
+  izmišljanje službenih identifikatora za imenovan subjekt, što izbjegavam
+  neovisno o kontekstu.

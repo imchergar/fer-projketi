@@ -40,8 +40,12 @@ class TicketingServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadMigrationsFrom(__DIR__.'/Database/Migrations');
+        $this->loadViewsFrom(__DIR__.'/resources/views', 'ticketing');
 
         Route::middleware('api')->prefix('api')->group(__DIR__.'/routes/api.php');
+
+        // Operator dashboard - HTTP Basic Auth (admin.basic), not Sanctum.
+        Route::middleware(['web', 'admin.basic'])->prefix('admin/ticketing')->group(__DIR__.'/routes/admin.php');
 
         // Attach a relation to the core User model from the outside -
         // the core class itself is never edited to know about Orders.

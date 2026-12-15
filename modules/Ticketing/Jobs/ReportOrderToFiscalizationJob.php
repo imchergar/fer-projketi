@@ -58,7 +58,18 @@ class ReportOrderToFiscalizationJob implements ShouldBeUnique, ShouldQueue
      */
     public function middleware(): array
     {
-        return [new WithoutOverlapping((string) $this->orderId)];
+        // expiresAfter is not optional: when a worker is hard-killed mid-job
+        // (exactly what happens when $timeout fires - see the
+        // queue-worker restart policy note in docker-compose.yml), it dies
+        // before it can release this lock. Without an expiry, that lock
+        // sits in Redis forever and permanently blocks every future order
+        // that happens to reuse the same numeric id after a reseed/reset -
+        // found by hand when a freshly-seeded order #3 failed instantly
+        // with zero attempts, long before any retry/backoff could apply.
+        return [
+            (new WithoutOverlapping((string) $this->orderId))
+                ->expireAfter($this->timeout + 10),
+        ];
     }
 
     public function backoff(): array

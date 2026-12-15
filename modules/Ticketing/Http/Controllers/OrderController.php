@@ -3,17 +3,29 @@
 namespace Modules\Ticketing\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Modules\Ticketing\Exceptions\PaymentVerificationException;
 use Modules\Ticketing\Exceptions\SoldOutException;
+use Modules\Ticketing\Http\Requests\GuestPurchaseTicketsRequest;
 use Modules\Ticketing\Http\Requests\PurchaseTicketsRequest;
 use Modules\Ticketing\Http\Resources\OrderResource;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Models\Order;
 use Modules\Ticketing\Services\TicketPurchaseService;
+use OpenApi\Attributes as OA;
 
 class OrderController extends Controller
 {
+    #[OA\Get(
+        path: '/orders',
+        tags: ['Narudžbe'],
+        security: [['sanctum' => []]],
+        description: 'Narudžbe prijavljenog korisnika.',
+        responses: [new OA\Response(response: 200, description: 'Stranicirana lista narudžbi')],
+    )]
     public function index(Request $request)
     {
         $orders = Order::query()
@@ -25,13 +37,49 @@ class OrderController extends Controller
         return OrderResource::collection($orders);
     }
 
+    #[OA\Get(
+        path: '/orders/{order}',
+        tags: ['Narudžbe'],
+        description: 'Vlasnik (prijavljen, Bearer token) ili gost koji u query stringu šalje svoj guest_token (vidi POST /events/{event}/purchase-guest).',
+        parameters: [
+            new OA\Parameter(name: 'order', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'guest_token', in: 'query', schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Detalji narudžbe'),
+            new OA\Response(response: 403, description: 'Nije vlasnik i guest_token se ne poklapa'),
+        ],
+    )]
     public function show(Request $request, Order $order)
     {
-        abort_unless($order->user_id === $request->user()->id, 403);
+        // Not behind auth:sanctum (see routes/api.php) because a guest has
+        // no session at all - ownership is proven one of two ways: being
+        // the logged-in owner, or holding the one-time guest_token link.
+        $user = auth('sanctum')->user();
+        $isOwner = $user && $order->user_id === $user->id;
+        $hasGuestToken = $order->guest_token && hash_equals($order->guest_token, (string) $request->query('guest_token'));
+
+        abort_unless($isOwner || $hasGuestToken, 403);
 
         return new OrderResource($order->load(['tickets', 'payment']));
     }
 
+    #[OA\Post(
+        path: '/events/{event}/purchase',
+        tags: ['Narudžbe'],
+        security: [['sanctum' => []]],
+        description: 'Atomična kupnja - vidi TicketPurchaseService za garanciju protiv pretprodaje. Plaćanje je simulirano, ali potpisano i verificirano (HMAC-SHA256).',
+        parameters: [new OA\Parameter(name: 'event', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['quantity'],
+            properties: [new OA\Property(property: 'quantity', type: 'integer', minimum: 1, maximum: 20, example: 2)],
+        )),
+        responses: [
+            new OA\Response(response: 201, description: 'Narudžba uspješna'),
+            new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica'),
+            new OA\Response(response: 402, description: 'Potpis plaćanja nije uspio verifikaciju'),
+        ],
+    )]
     public function purchase(
         PurchaseTicketsRequest $request,
         Event $event,
@@ -42,6 +90,70 @@ class OrderController extends Controller
                 $request->user(),
                 $event,
                 $request->integer('quantity'),
+            );
+        } catch (SoldOutException $e) {
+            return response()->json(['message' => $e->getMessage()], 409);
+        } catch (PaymentVerificationException $e) {
+            return response()->json(['message' => $e->getMessage()], 402);
+        }
+
+        return (new OrderResource($order))->response()->setStatusCode(201);
+    }
+
+    #[OA\Post(
+        path: '/events/{event}/purchase-guest',
+        tags: ['Narudžbe'],
+        description: 'Kupnja bez prijave/računa. Interno se svejedno veže na CRM korisnika (find-or-create po emailu, bez lozinke) - jezgrin princip "korisnik uvijek ostaje isti" vrijedi i za goste.',
+        parameters: [new OA\Parameter(name: 'event', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['quantity', 'buyer_type', 'first_name', 'last_name', 'email', 'phone', 'address'],
+            properties: [
+                new OA\Property(property: 'quantity', type: 'integer', minimum: 1, maximum: 20),
+                new OA\Property(property: 'buyer_type', type: 'string', enum: ['individual', 'business']),
+                new OA\Property(property: 'first_name', type: 'string'),
+                new OA\Property(property: 'last_name', type: 'string'),
+                new OA\Property(property: 'email', type: 'string', format: 'email'),
+                new OA\Property(property: 'phone', type: 'string'),
+                new OA\Property(property: 'address', type: 'string'),
+                new OA\Property(property: 'company_name', type: 'string', description: 'Obavezno za buyer_type=business'),
+                new OA\Property(property: 'oib', type: 'string', description: 'Obavezno za buyer_type=business, 11 znamenki s valjanom kontrolnom znamenkom'),
+            ],
+        )),
+        responses: [
+            new OA\Response(response: 201, description: 'Narudžba uspješna - response uključuje guest_token za kasniji pristup narudžbi'),
+            new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica'),
+            new OA\Response(response: 422, description: 'Validacijska greška (npr. neispravan OIB)'),
+        ],
+    )]
+    public function purchaseAsGuest(
+        GuestPurchaseTicketsRequest $request,
+        Event $event,
+        TicketPurchaseService $purchases,
+    ) {
+        $data = $request->validated();
+
+        // Every order still belongs to a CRM User (core's "korisnik uvijek
+        // ostaje isti" holds for guests too) - found or created by email,
+        // with no usable password: a guest never gets a login session.
+        $user = User::firstOrCreate(
+            ['email' => $data['email']],
+            [
+                'name' => $data['buyer_type'] === 'business'
+                    ? $data['company_name']
+                    : "{$data['first_name']} {$data['last_name']}",
+                'password' => Hash::make(Str::random(40)),
+            ],
+        );
+
+        try {
+            $order = $purchases->purchase(
+                $user,
+                $event,
+                (int) $data['quantity'],
+                collect($data)->only([
+                    'buyer_type', 'first_name', 'last_name', 'email',
+                    'phone', 'address', 'company_name', 'oib',
+                ])->all(),
             );
         } catch (SoldOutException $e) {
             return response()->json(['message' => $e->getMessage()], 409);
