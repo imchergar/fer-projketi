@@ -1,6 +1,7 @@
 services:
   app:
     build: .
+    restart: unless-stopped
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
@@ -21,6 +22,15 @@ services:
   # traffic - this is what actually makes the purchase endpoint non-blocking.
   queue-worker:
     build: .
+    # Required, not just nice-to-have: when a job exceeds its $timeout,
+    # Laravel deliberately exits the *entire* queue:work process (it can't
+    # safely interrupt and resume mid-job in the same PHP process) and
+    # expects a process supervisor to bring it back - see
+    # https://laravel.com/docs/queues#timeouts. Docker's own restart policy
+    # plays that role here. Without this, one job that legitimately hits
+    # the mock's "presporo" (too slow) branch permanently kills fiscalization
+    # processing for every order after it, with no visible error.
+    restart: unless-stopped
     environment:
       - DB_HOST=mysql
       - REDIS_HOST=redis
@@ -37,6 +47,7 @@ services:
 
   mysql:
     image: mysql:8.4
+    restart: unless-stopped
     environment:
       - MYSQL_DATABASE=crm_ticketing
       - MYSQL_USER=crm_ticketing
@@ -56,6 +67,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "${FORWARD_REDIS_PORT:-6380}:6379"
 

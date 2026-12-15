@@ -13,12 +13,28 @@ docker compose up -d --build
 docker compose exec app php artisan db:seed
 ```
 
+- **UI za ručno testiranje**: `http://localhost:8000` - login, CRM (korisnici,
+  pretraga, CRUD), događaji + "kupnja" ulaznica s plaćanjem (simulirano) koje
+  uživo prati status fiskalizacije dok se obrađuje u pozadini, profil s
+  narudžbama/ulaznicama. Vanilla HTML/CSS/JS, bez build koraka (`public/assets`),
+  čisti klijent nad `/api/*` - nije dio ocjenjivane arhitekture, samo olakšava
+  ručno isprobavanje onoga što API radi.
 - API: `http://localhost:8000/api`
 - Demo korisnik: `demo@example.com` / `password`
 - `docker compose up` diže: `app` (migrira pa servira na :8000), `queue-worker`
   (procesira fiskalizaciju), `mysql`, `redis`. MySQL/Redis portovi prema hostu
   su namjerno na `3307`/`6380` (konfigurabilno preko `FORWARD_DB_PORT` /
   `FORWARD_REDIS_PORT`) jer su `3306`/`6379` često već zauzeti lokalno.
+- Svi servisi imaju `restart: unless-stopped`. Ovo nije kozmetika:
+  Laravel namjerno **gasi cijeli `queue:work` proces** kad neki job
+  prekorači svoj `$timeout` (ne može sigurno prekinuti i nastaviti istu
+  PHP izvedbu usred posla) i očekuje da ga vanjski supervizor diže natrag
+  ([laravel.com/docs/queues#timeouts](https://laravel.com/docs/queues)) -
+  Dockerov restart policy je taj supervizor ovdje. Otkriveno uživo: mock
+  servis je jednom simulirao "prespor" odgovor (>8s), worker je legitimno
+  umro, a bez restart policyja ostao bi mrtav zauvijek i tiho prestao
+  obrađivati sve buduće narudžbe - klasičan "radi na mom računalu dok ne
+  uhvatiš baš taj rubni slučaj" bug.
 
 Brzi probni tok:
 
@@ -41,9 +57,18 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-20 testova, fokus na: auth, CRUD/pretraga korisnika, **prodaja zadnje
-ulaznice pod konkurencijom**, **fiskalizacija se nikad ne šalje dvaput**,
-retry/backoff, i profil koji povlači podatke iz modula.
+23 testa, fokus na: auth (uključujući regresiju za 500 bez Accept headera -
+vidi "Napomene" ispod), CRUD/pretraga korisnika, **prodaja zadnje ulaznice
+pod konkurencijom**, **fiskalizacija se nikad ne šalje dvaput**, retry/backoff,
+profil koji povlači podatke iz modula, i dimni test da se UI stranica renda.
+
+UI (`public/assets/app.js`) namjerno nema vlastite automatske testove izvan
+tog dimnog testa: to je tanak, bezstanišan klijent nad već opsežno testiranim
+API-jem - prava logika koju vrijedi testirati (concurrency, idempotencija,
+retry) živi u backendu i tamo je pokrivena. Testiranje same interaktivnosti
+(klikovi, modali) tražilo bi headless browser (Dusk/Playwright), što je
+nesrazmjerno velika infrastruktura za nešto što je samo ručni test harness,
+ne dio ocjenjivane isporuke.
 
 ## Arhitektura: kako jezgra ne zna da modul postoji
 
