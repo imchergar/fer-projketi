@@ -7,6 +7,12 @@ services:
     environment:
       - DB_HOST=mysql
       - REDIS_HOST=redis
+      # PHP's built-in server is single-process by default - fine for
+      # normal use, but a 10k-buyer load test (scripts/load-test.sh) needs
+      # real concurrency to be a meaningful demonstration rather than a
+      # queue of one. This is a dev-server knob only; a real deployment
+      # would run php-fpm + nginx instead, which doesn't need this at all.
+      - PHP_CLI_SERVER_WORKERS=64
     volumes:
       - .:/var/www/html
     depends_on:
@@ -59,6 +65,9 @@ services:
       - "${FORWARD_DB_PORT:-3307}:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+    # Default max_connections (151) is too low once 64 app workers plus the
+    # queue worker are all opening their own DB connection under load.
+    command: --max-connections=500
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot"]
       interval: 5s

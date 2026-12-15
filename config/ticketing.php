@@ -21,4 +21,13 @@ return [
         // and lets it retry.
         'request_timeout_seconds' => 8,
     ],
+
+    'payment' => [
+        // Shared secret the simulated gateway signs payment payloads with,
+        // and that PaymentVerifier uses to independently re-check them -
+        // the same "shared secret" pattern real gateways use for signed
+        // webhooks (e.g. Stripe's webhook signing secret). Never a real
+        // credential; this never talks to a real processor.
+        'secret' => env('TICKETING_PAYMENT_SECRET', 'local-simulated-payment-secret-change-me'),
+    ],
 ];

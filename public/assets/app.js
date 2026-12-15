@@ -84,63 +84,80 @@
     });
 
     // ---------------------------------------------------------------------
-    // Auth
+    // Auth - events are public (see modules/Ticketing/routes/api.php), so
+    // there is no full-page login gate: login is a modal, and only the
+    // account-specific tabs (Korisnici, Moj profil) require it.
     // ---------------------------------------------------------------------
-    const loginView = document.getElementById('loginView');
-    const appView = document.getElementById('appView');
-    const who = document.getElementById('who');
-
-    function showLoggedOut() {
-        loginView.classList.remove('hidden');
-        appView.classList.add('hidden');
-        who.classList.add('hidden');
-    }
-
-    function showLoggedIn() {
-        loginView.classList.add('hidden');
-        appView.classList.remove('hidden');
-        who.classList.remove('hidden');
-        document.getElementById('whoName').textContent = state.me.name;
+    function updateAuthUI() {
+        const loggedIn = !!state.token;
+        document.getElementById('loginBtn').classList.toggle('hidden', loggedIn);
+        document.getElementById('logoutBtn').classList.toggle('hidden', !loggedIn);
+        const nameEl = document.getElementById('whoName');
+        nameEl.classList.toggle('hidden', !loggedIn);
+        nameEl.textContent = loggedIn && state.me ? state.me.name : '';
+        document.querySelectorAll('.auth-only').forEach((el) => el.classList.toggle('hidden', !loggedIn));
     }
 
     async function boot() {
-        if (!state.token) return showLoggedOut();
+        updateAuthUI();
+        await detectTicketingModule();
+        loadEvents();
+
+        if (!state.token) return;
 
         try {
             state.me = (await api('/me')).data;
-            showLoggedIn();
-            await detectTicketingModule();
+            updateAuthUI();
             loadUsers();
             loadProfile();
         } catch (e) {
-            showLoggedOut();
+            // api() already logged us out on a 401
         }
     }
 
-    document.getElementById('loginForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const form = new FormData(e.target);
-        const errorEl = document.getElementById('loginError');
-        errorEl.classList.add('hidden');
+    function openLoginModal(onSuccess) {
+        openModal(`
+            <h2>Prijava</h2>
+            <p class="muted">Demo korisnik: <code>demo@example.com</code> / <code>password</code></p>
+            <form id="loginForm">
+                <label>Email<input type="email" name="email" required autocomplete="username"></label>
+                <label>Lozinka<input type="password" name="password" required autocomplete="current-password"></label>
+                <p class="error hidden" id="loginError"></p>
+                <div class="modal-actions">
+                    <button type="button" class="btn" id="loginCancel">Odustani</button>
+                    <button type="submit" class="btn btn-primary">Prijavi se</button>
+                </div>
+            </form>
+        `);
+        document.getElementById('loginCancel').addEventListener('click', closeModal);
+        document.getElementById('loginForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const form = new FormData(e.target);
+            const errorEl = document.getElementById('loginError');
+            errorEl.classList.add('hidden');
 
-        try {
-            const res = await api('/login', {
-                method: 'POST',
-                body: { email: form.get('email'), password: form.get('password') },
-            });
-            state.token = res.data.token;
-            state.me = res.data.user;
-            localStorage.setItem('token', state.token);
-            showLoggedIn();
-            await detectTicketingModule();
-            loadUsers();
-            loadProfile();
-        } catch (err) {
-            errorEl.textContent = err.message;
-            errorEl.classList.remove('hidden');
-        }
-    });
+            try {
+                const res = await api('/login', {
+                    method: 'POST',
+                    body: { email: form.get('email'), password: form.get('password') },
+                });
+                state.token = res.data.token;
+                state.me = res.data.user;
+                localStorage.setItem('token', state.token);
+                updateAuthUI();
+                loadUsers();
+                loadProfile();
+                closeModal();
+                toast(`Dobrodošli, ${state.me.name}.`, 'success');
+                if (onSuccess) onSuccess();
+            } catch (err) {
+                errorEl.textContent = err.message;
+                errorEl.classList.remove('hidden');
+            }
+        });
+    }
 
+    document.getElementById('loginBtn').addEventListener('click', () => openLoginModal());
     document.getElementById('logoutBtn').addEventListener('click', () => logout(true));
 
     async function logout(callApi) {
@@ -150,7 +167,7 @@
         state.token = null;
         state.me = null;
         localStorage.removeItem('token');
-        showLoggedOut();
+        updateAuthUI();
     }
 
     // ---------------------------------------------------------------------
@@ -158,6 +175,10 @@
     // ---------------------------------------------------------------------
     document.querySelectorAll('.tab-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
+            if (btn.classList.contains('auth-only') && !state.token) {
+                openLoginModal();
+                return;
+            }
             document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
             document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
             btn.classList.add('active');
@@ -175,20 +196,20 @@
         try {
             await api('/events?per_page=1');
             state.ticketingAvailable = true;
-            document.getElementById('eventsTabBtn').classList.remove('hidden');
         } catch (e) {
             state.ticketingAvailable = e.status !== 404;
-            document.getElementById('eventsTabBtn').classList.toggle('hidden', !state.ticketingAvailable);
         }
+        document.querySelector('[data-tab="events"]').classList.toggle('hidden', !state.ticketingAvailable);
     }
 
     // ---------------------------------------------------------------------
-    // Users (CRM)
+    // Users (CRM) - requires login
     // ---------------------------------------------------------------------
     const usersBody = document.getElementById('usersBody');
     const usersPager = document.getElementById('usersPager');
 
     async function loadUsers() {
+        if (!state.token) return;
         usersBody.innerHTML = `<tr><td colspan="4" class="muted">Učitavanje…</td></tr>`;
         try {
             const res = await api(`/users?search=${encodeURIComponent(state.usersSearch)}&page=${state.usersPage}`);
@@ -303,7 +324,8 @@
     }
 
     // ---------------------------------------------------------------------
-    // Events & purchase ("payment")
+    // Events & purchase ("payment") - browsing is public, buying requires
+    // login (handled by opening the login modal on click, same as tabs).
     // ---------------------------------------------------------------------
     const eventsGrid = document.getElementById('eventsGrid');
 
@@ -313,13 +335,15 @@
             const res = await api('/events?per_page=50');
             renderEvents(res.data);
         } catch (e) {
-            eventsGrid.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+            eventsGrid.innerHTML = e.status === 404
+                ? `<p class="muted">Modul Ulaznice je trenutno isključen.</p>`
+                : `<p class="error">${escapeHtml(e.message)}</p>`;
         }
     }
 
     function renderEvents(events) {
         if (!events.length) {
-            eventsGrid.innerHTML = `<p class="muted">Nema događaja. Dodaj jedan gumbom gore.</p>`;
+            eventsGrid.innerHTML = `<p class="muted">Nema događaja. Dodaj jedan gumbom gore (potrebna prijava).</p>`;
             return;
         }
         eventsGrid.innerHTML = events.map((ev) => `
@@ -341,6 +365,13 @@
     eventsGrid.addEventListener('click', (e) => {
         const eventId = e.target.dataset.buy;
         if (!eventId) return;
+
+        if (!state.token) {
+            openLoginModal();
+            toast('Prijavite se da biste kupili ulaznice.');
+            return;
+        }
+
         const qty = parseInt(document.getElementById(`qty-${eventId}`).value, 10) || 1;
         openCheckout(eventId, qty);
     });
@@ -388,8 +419,9 @@
     }
 
     // "Payment" UI: a checkout modal that calls the purchase endpoint
-    // (payment itself is simulated server-side) and then polls the order
-    // so the asynchronous fiscalization status is visible updating live,
+    // (payment itself is simulated server-side, but produces a signed
+    // transaction record - see showReceipt) and then polls the order so
+    // the asynchronous fiscalization status is visible updating live,
     // right in front of the person testing it.
     function openCheckout(eventId, quantity) {
         openModal(`
@@ -423,9 +455,19 @@
     }
 
     function showReceipt(order) {
+        const p = order.payment;
         document.getElementById('checkoutBody').innerHTML = `
             <p class="muted">Narudžba #${order.id} — plaćanje uspješno (simulirano).</p>
             <div class="receipt-total">${formatMoney(order.total_price)}</div>
+            ${p ? `
+                <div class="payment-box">
+                    <div>${p.method.toUpperCase()} •••• ${escapeHtml(p.card_last4)}</div>
+                    <div class="muted">Transakcija: ${escapeHtml(p.transaction_id)}</div>
+                    <div class="${p.verified ? 'verified-ok' : 'verified-fail'}">
+                        ${p.verified ? '✓ Potpis transakcije verificiran (HMAC-SHA256)' : '✗ Potpis NIJE valjan'}
+                    </div>
+                </div>
+            ` : ''}
             <div class="ticket-codes">${order.tickets.map((t) => t.code).join(', ')}</div>
             <div class="receipt-status">
                 <span id="fiscStatus">${fiscalizationBadge(order.fiscalization.status)}</span>
@@ -472,7 +514,7 @@
     }
 
     // ---------------------------------------------------------------------
-    // Profile
+    // Profile - requires login
     // ---------------------------------------------------------------------
     document.getElementById('refreshProfileBtn').addEventListener('click', loadProfile);
 
@@ -516,6 +558,7 @@
                 <span>${formatMoney(o.total_price)}</span>
                 ${fiscalizationBadge(o.fiscalization_status)}
                 ${o.fiscalization_confirmation_number ? `<span class="muted">#${escapeHtml(o.fiscalization_confirmation_number)}</span>` : ''}
+                ${o.payment ? `<span class="muted">${o.payment.method.toUpperCase()} •••• ${escapeHtml(o.payment.card_last4)} ${o.payment.verified ? '✓' : '✗'}</span>` : ''}
             </div>
         `).join('') + (ticketing.tickets.length ? `
             <div class="order-row">

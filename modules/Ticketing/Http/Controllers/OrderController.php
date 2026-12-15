@@ -4,6 +4,7 @@ namespace Modules\Ticketing\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Modules\Ticketing\Exceptions\PaymentVerificationException;
 use Modules\Ticketing\Exceptions\SoldOutException;
 use Modules\Ticketing\Http\Requests\PurchaseTicketsRequest;
 use Modules\Ticketing\Http\Resources\OrderResource;
@@ -17,7 +18,7 @@ class OrderController extends Controller
     {
         $orders = Order::query()
             ->where('user_id', $request->user()->id)
-            ->with('tickets')
+            ->with(['tickets', 'payment'])
             ->latest()
             ->paginate(15);
 
@@ -28,7 +29,7 @@ class OrderController extends Controller
     {
         abort_unless($order->user_id === $request->user()->id, 403);
 
-        return new OrderResource($order->load('tickets'));
+        return new OrderResource($order->load(['tickets', 'payment']));
     }
 
     public function purchase(
@@ -44,6 +45,8 @@ class OrderController extends Controller
             );
         } catch (SoldOutException $e) {
             return response()->json(['message' => $e->getMessage()], 409);
+        } catch (PaymentVerificationException $e) {
+            return response()->json(['message' => $e->getMessage()], 402);
         }
 
         return (new OrderResource($order))->response()->setStatusCode(201);

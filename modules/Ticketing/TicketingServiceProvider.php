@@ -10,6 +10,9 @@ use Modules\Ticketing\Enrichers\TicketingProfileEnricher;
 use Modules\Ticketing\Models\Order;
 use Modules\Ticketing\Services\Fiscalization\FiscalizationClientInterface;
 use Modules\Ticketing\Services\Fiscalization\RandomFiscalizationClient;
+use Modules\Ticketing\Services\Payment\PaymentGatewayInterface;
+use Modules\Ticketing\Services\Payment\PaymentVerifier;
+use Modules\Ticketing\Services\Payment\SimulatedPaymentGateway;
 
 /**
  * Entry point of the Ticketing module. Everything the module needs to
@@ -25,6 +28,13 @@ class TicketingServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../../config/ticketing.php', 'ticketing');
 
         $this->app->bind(FiscalizationClientInterface::class, RandomFiscalizationClient::class);
+
+        $this->app->bind(PaymentGatewayInterface::class, fn ($app) => new SimulatedPaymentGateway(
+            $app['config']->get('ticketing.payment.secret'),
+        ));
+        $this->app->singleton(PaymentVerifier::class, fn ($app) => new PaymentVerifier(
+            $app['config']->get('ticketing.payment.secret'),
+        ));
     }
 
     public function boot(): void

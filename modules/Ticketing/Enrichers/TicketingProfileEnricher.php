@@ -21,7 +21,7 @@ class TicketingProfileEnricher implements ProfileEnricher
         // Model::resolveRelationUsing() in TicketingServiceProvider - the
         // core User class itself has no knowledge of this relation.
         $orders = $user->ticketingOrders()
-            ->with('tickets', 'event')
+            ->with('tickets', 'event', 'payment')
             ->latest()
             ->get();
 
@@ -34,6 +34,12 @@ class TicketingProfileEnricher implements ProfileEnricher
                 'status' => $order->status->value,
                 'fiscalization_status' => $order->fiscalization_status->value,
                 'fiscalization_confirmation_number' => $order->fiscalization_confirmation_number,
+                'payment' => $order->payment ? [
+                    'transaction_id' => $order->payment->transaction_id,
+                    'method' => $order->payment->method,
+                    'card_last4' => $order->payment->card_last4,
+                    'verified' => $order->payment->verified,
+                ] : null,
             ])->all(),
             'tickets' => $orders->flatMap->tickets->map(fn ($ticket) => [
                 'id' => $ticket->id,

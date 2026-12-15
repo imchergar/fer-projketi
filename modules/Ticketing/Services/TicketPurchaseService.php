@@ -7,13 +7,21 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Ticketing\Enums\FiscalizationStatus;
 use Modules\Ticketing\Enums\OrderStatus;
+use Modules\Ticketing\Exceptions\PaymentVerificationException;
 use Modules\Ticketing\Exceptions\SoldOutException;
 use Modules\Ticketing\Jobs\ReportOrderToFiscalizationJob;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Models\Order;
+use Modules\Ticketing\Services\Payment\PaymentGatewayInterface;
+use Modules\Ticketing\Services\Payment\PaymentVerifier;
 
 class TicketPurchaseService
 {
+    public function __construct(
+        private readonly PaymentGatewayInterface $gateway,
+        private readonly PaymentVerifier $verifier,
+    ) {}
+
     /**
      * Buy $quantity tickets for $event on behalf of $user.
      *
@@ -27,6 +35,7 @@ class TicketPurchaseService
      * correct for any number of concurrent buyers.
      *
      * @throws SoldOutException when there aren't enough tickets left
+     * @throws PaymentVerificationException if the gateway's signature doesn't check out
      */
     public function purchase(User $user, Event $event, int $quantity): Order
     {
@@ -48,11 +57,12 @@ class TicketPurchaseService
                 'event_id' => $event->id,
                 'quantity' => $quantity,
                 'total_price' => $event->price * $quantity,
-                // Payment is simulated: an order only exists once "paid".
                 'status' => OrderStatus::Paid,
                 'fiscalization_status' => FiscalizationStatus::Pending,
                 'fiscalization_attempts' => 0,
             ]);
+
+            $this->chargeAndVerify($order);
 
             $tickets = collect(range(1, $quantity))->map(fn () => [
                 'order_id' => $order->id,
@@ -71,7 +81,40 @@ class TicketPurchaseService
             // separate DB connection - doesn't exist yet.
             ReportOrderToFiscalizationJob::dispatch($order->id)->afterCommit();
 
-            return $order->load('tickets');
+            return $order->load(['tickets', 'payment']);
         });
+    }
+
+    /**
+     * Charge the (simulated) gateway and independently re-verify its
+     * signature before trusting the result - never just trust what a
+     * payment processor claims. Every byte the gateway returned is stored
+     * alongside the verification outcome, signature included, so the
+     * record can be re-audited later without re-trusting anything.
+     *
+     * @throws PaymentVerificationException
+     */
+    private function chargeAndVerify(Order $order): void
+    {
+        $charge = $this->gateway->charge($order);
+        $verified = $this->verifier->verify($charge->payload, $charge->signature);
+
+        $order->payment()->create([
+            'transaction_id' => $charge->payload['transaction_id'],
+            'method' => $charge->payload['card_brand'],
+            'card_last4' => $charge->payload['card_last4'],
+            'amount' => $order->total_price,
+            'currency' => $charge->payload['currency'],
+            'payload' => $charge->payload,
+            'signature' => $charge->signature,
+            'verified' => $verified,
+        ]);
+
+        if (! $verified) {
+            // Unreachable with the bundled simulated gateway (it signs with
+            // the same secret the verifier checks against) - kept because
+            // swapping in a real gateway must not silently skip this check.
+            throw new PaymentVerificationException;
+        }
     }
 }

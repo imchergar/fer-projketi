@@ -39,13 +39,14 @@ docker compose exec app php artisan db:seed
 Brzi probni tok:
 
 ```bash
+curl -s localhost:8000/api/events   # javno, bez tokena
+
 TOKEN=$(curl -s -X POST localhost:8000/api/login -H 'Content-Type: application/json' \
   -d '{"email":"demo@example.com","password":"password"}' | jq -r .data.token)
 
-curl -s localhost:8000/api/events -H "Authorization: Bearer $TOKEN"
 curl -s -X POST localhost:8000/api/events/2/purchase -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"quantity":2}'
-curl -s localhost:8000/api/orders/1 -H "Authorization: Bearer $TOKEN"   # status fiskalizacije
+curl -s localhost:8000/api/orders/1 -H "Authorization: Bearer $TOKEN"   # status fiskalizacije + plaćanje
 curl -s localhost:8000/api/users/1 -H "Authorization: Bearer $TOKEN"   # profil + modul podaci
 ```
 
@@ -57,9 +58,11 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-23 testa, fokus na: auth (uključujući regresiju za 500 bez Accept headera -
-vidi "Napomene" ispod), CRUD/pretraga korisnika, **prodaja zadnje ulaznice
-pod konkurencijom**, **fiskalizacija se nikad ne šalje dvaput**, retry/backoff,
+31 test, fokus na: auth (uključujući regresiju za 500 bez Accept headera -
+vidi "Napomene" ispod), CRUD/pretraga korisnika, javno pregledavanje
+događaja, **prodaja zadnje ulaznice pod konkurencijom**, **fiskalizacija se
+nikad ne šalje dvaput**, retry/backoff, **plaćanje - potpis se stvarno
+provjerava** (uključujući test da krivotvoren payload pada na provjeri),
 profil koji povlači podatke iz modula, i dimni test da se UI stranica renda.
 
 UI (`public/assets/app.js`) namjerno nema vlastite automatske testove izvan
@@ -164,6 +167,48 @@ zahtjeva (bash `&` + `wait`) na `POST /events/{id}/purchase`, pa provjeri da
 je točno 1 uspio (201) i da `tickets_sold` nikad ne prijeđe kapacitet.
 Testirano lokalno: **1 od 10 uspije, 9 vrati 409, `tickets_sold=1`.**
 
+## Javan pregled događaja
+
+`GET /api/events` i `GET /api/events/{id}` su javni (bez `auth:sanctum`) -
+bilo tko može pregledavati ponudu bez računa, kao na svakoj pravoj
+prodaji ulaznica. Ovo je odluka na razini modula
+(`modules/Ticketing/routes/api.php`), ne izmjena jezgrinog pravila "API
+traži prijavu" - `routes/api.php` (jezgra) ostaje netaknut i svaka
+jezgrina ruta i dalje traži token. Kupnja, kreiranje eventa i sve oko
+narudžbi i dalje traže prijavu (`PublicEventsTest.php`).
+
+UI to odražava: "Događaji" tab je vidljiv i bez prijave; klik na "Kupi"
+bez tokena otvara login modal umjesto checkouta.
+
+## Plaćanje: potpisan i verificiran zapis transakcije
+
+Zadatak traži samo simulaciju plaćanja, ali simulacija ovdje ne znači
+"postavi status=paid i gotovo" - `SimulatedPaymentGateway` vraća isti
+oblik podataka kakav bi vratio pravi gateway/POS: `transaction_id`,
+maskiranu karticu, iznos, i **HMAC-SHA256 potpis** preko cijelog payloada.
+`PaymentVerifier` zatim neovisno rekomputira taj potpis i uspoređuje ga
+(`hash_equals`, timing-safe) prije nego što se narudžbi vjeruje - isti
+obrazac kojim se u stvarnosti provjeravaju potpisani webhookovi (Stripe,
+PayPal) ili POS potvrde. Sve je spremljeno u `ticketing_payments`
+(payload + potpis + rezultat provjere), ne samo krajnji ishod.
+
+```php
+// modules/Ticketing/Services/Payment/SimulatedPaymentGateway.php
+$payload = ['transaction_id' => ..., 'amount' => ..., 'card_last4' => ..., ...];
+$signature = hash_hmac('sha256', json_encode($payload), $secret);
+
+// modules/Ticketing/Services/Payment/PaymentVerifier.php
+hash_equals(hash_hmac('sha256', json_encode($payload), $secret), $signature);
+```
+
+Testirano i da provjera stvarno nešto hvata, ne samo da postoji
+(`PaymentTest::test_a_tampered_payload_fails_signature_verification`) -
+promijeni iznos u payloadu nakon potpisivanja i provjera mora pasti.
+
+Zamjena za pravi gateway kasnije = jedan binding u
+`TicketingServiceProvider::register()` (`PaymentGatewayInterface`), bez
+dodirivanja `TicketPurchaseService`-a.
+
 ## Fiskalizacija: asinkrono, idempotentno, s ograničenim brojem pokušaja
 
 `Modules\Ticketing\Jobs\ReportOrderToFiscalizationJob` se dispatcha
@@ -202,6 +247,56 @@ vidio kroz `docker compose logs queue-worker`: prvi pokušaj FAIL (greška),
 drugi je potrajao 6s (spor odgovor) pa DONE (uspjeh), narudžba završila sa
 `fiscalization_status=success`, `attempts=2`.
 
+## Opterećenje: kad 10.000 ljudi odjednom hoće kupiti ulaznicu
+
+```bash
+docker compose up -d --scale queue-worker=6   # više procesa za fiskalizaciju
+./scripts/load-test.sh http://localhost:8000 10000 150
+```
+
+Ni jedan pravi alat za load testing (k6, Locust, ab, wrk) ne otvara doslovno
+10.000 konekcija u istom trenu - svi kruže fiksni broj "virtualnih
+korisnika" kroz veliki broj zahtjeva. Skripta radi isto: `xargs -P 150`
+drži 150 curl procesa istovremeno u letu dok ne odradi svih 10.000 zahtjeva
+na isti event (`Load Test Arena`, kapacitet 5000) - to je realna i validna
+demonstracija "10.000 kupaca", baš kao i doslovan trenutni skok.
+
+Stvarni rezultat jednog pokretanja:
+
+```
+201 (bought):            5000
+409 (sold out):          4974
+dropped at TCP level:    26 (0% - dev-server capacity)
+actual application errors: 0
+tickets_sold now:        5000 / 5000
+PASS: no overselling, no bad responses...
+```
+
+Dva nalaza vrijedna spomena:
+
+1. **Nitko nije čekao, nitko nije rušio aplikaciju, kapacitet nikad nije
+   prijeđen** - točno ono što zadatak traži. `docker compose logs
+   queue-worker` za vrijeme testa pokazuje 6 workera koji kontinuirano
+   obrađuju fiskalizaciju u pozadini, povremeno se i sami restartaju
+   (očekivano - vidi `$timeout` napomenu ispod), bez utjecaja na kupnju.
+
+2. **~0.3% zahtjeva je "dropano" na TCP razini** (`curl` exit 28/56 - reset
+   konekcije/timeout) prije nego što su uopće stigli do Laravela - poznato
+   ograničenje `php artisan serve` (PHP-ov ugrađeni dev server, eksplicitno
+   nenamijenjen produkcijskom prometu) pod ekstremnim opterećenjem, čak i s
+   `PHP_CLI_SERVER_WORKERS=64`. Pravi deploy (php-fpm + nginx, ili Octane)
+   ovaj strop nema. Jedanput se dogodilo da je zahtjev na serveru **uspješno
+   obrađen** (ulaznica rezervirana) ali je odgovor izgubljen prije nego što
+   je kupac saznao - `tickets_sold` je porastao za 5000 dok je `curl`
+   zabilježio samo 4999 uspjeha od 201. Ovo nije bug u logici kupnje (baza
+   je i dalje točna, kapacitet nikad nije prekoračen), nego pravi, poznati
+   distribuirani-sustavi problem: *odgovor se može izgubiti i kad je
+   operacija uspjela*. Zato prava plaćanja uvijek traže **idempotency key**
+   koji šalje klijent - bez njega, klijent koji ne dobije odgovor pa
+   ponovno pošalje isti zahtjev kupuje *drugu* ulaznicu umjesto da dobije
+   potvrdu za prvu. `POST /events/{id}/purchase` trenutno nema takav
+   mehanizam - vidi "Što bih napravio dalje".
+
 ## Pretpostavke i namjerno otvorena pitanja
 
 **Što se događa s narudžbama/ulaznicama kad se modul isključi?**
@@ -238,16 +333,24 @@ jezgra zna tko je taj modul.
 
 ## Što bih napravio dalje s više vremena
 
+- **Idempotency key na `POST /events/{id}/purchase`** - otkriveno load
+  testom (vidi gore): klijent bi slao `Idempotency-Key` header, a server bi
+  pamtio rezultat po tom ključu (npr. u Redisu, kratkog TTL-a) i na ponovni
+  zahtjev s istim ključem vratio identičan odgovor umjesto da kupi drugu
+  ulaznicu. Ovo je standardan obrazac za svaki "kupi/plati" endpoint koji
+  mora preživjeti izgubljene odgovore, ne samo nišni rubni slučaj.
 - Role/permission sloj (trenutno: svaki prijavljeni korisnik smije sve -
   CRUD nad korisnicima, kreiranje eventova). Nije traženo u zadatku, pa
   nisam dodavao Spatie permissions da ne nadogradim opseg bez potrebe.
 - `UserDeletionGuard` kako je opisano gore.
 - Storno/cancel tok za fiskalizaciju kako je opisano gore.
-- Stvarni HTTP klijent umjesto `RandomFiscalizationClient` - zamjena je
-  jedan red u `TicketingServiceProvider::register()` (binding na
-  `FiscalizationClientInterface`), ostatak sustava se ne mijenja.
+- Stvarni HTTP/payment klijent umjesto `RandomFiscalizationClient` /
+  `SimulatedPaymentGateway` - zamjena je jedan binding u
+  `TicketingServiceProvider::register()` za svaki, ostatak sustava se ne
+  mijenja.
 - Laravel Horizon umjesto gole `queue:work` za nadzor/metrike queuea u
-  produkciji.
+  produkciji, i php-fpm+nginx umjesto `artisan serve` da nestane i ono
+  ~0.3% TCP-drop stropa iz load testa.
 
 ## Tehničke napomene
 

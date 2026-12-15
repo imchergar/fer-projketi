@@ -20,7 +20,8 @@ class UiTest extends TestCase
 
         $response->assertOk()
             ->assertSee('CRM', false)
-            ->assertSee('loginForm', false)
+            ->assertSee('eventsGrid', false)
+            ->assertSee('loginBtn', false)
             ->assertSee('assets/app.js', false)
             ->assertSee('assets/app.css', false);
     }

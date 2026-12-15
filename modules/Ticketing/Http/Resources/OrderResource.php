@@ -28,6 +28,15 @@ class OrderResource extends JsonResource
                 'confirmation_number' => $this->fiscalization_confirmation_number,
                 'fiscalized_at' => $this->fiscalized_at,
             ],
+            'payment' => $this->whenLoaded('payment', fn () => $this->payment ? [
+                'transaction_id' => $this->payment->transaction_id,
+                'method' => $this->payment->method,
+                'card_last4' => $this->payment->card_last4,
+                'amount' => (float) $this->payment->amount,
+                'currency' => $this->payment->currency,
+                'signature' => $this->payment->signature,
+                'verified' => $this->payment->verified,
+            ] : null),
             'tickets' => TicketResource::collection($this->whenLoaded('tickets')),
             'created_at' => $this->created_at,
         ];
