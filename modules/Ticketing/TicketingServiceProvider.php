@@ -1,0 +1,46 @@
+<?php
+
+namespace Modules\Ticketing;
+
+use App\Models\User;
+use App\Modules\ProfileEnricherRegistry;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\ServiceProvider;
+use Modules\Ticketing\Enrichers\TicketingProfileEnricher;
+use Modules\Ticketing\Models\Order;
+use Modules\Ticketing\Services\Fiscalization\FiscalizationClientInterface;
+use Modules\Ticketing\Services\Fiscalization\RandomFiscalizationClient;
+
+/**
+ * Entry point of the Ticketing module. Everything the module needs to
+ * plug itself into the running app happens here: its config, migrations,
+ * routes, container bindings, and its one hook into the core (the profile
+ * enricher). Nothing outside modules/Ticketing knows this class exists
+ * except config/modules.php.
+ */
+class TicketingServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->mergeConfigFrom(__DIR__.'/../../config/ticketing.php', 'ticketing');
+
+        $this->app->bind(FiscalizationClientInterface::class, RandomFiscalizationClient::class);
+    }
+
+    public function boot(): void
+    {
+        $this->loadMigrationsFrom(__DIR__.'/Database/Migrations');
+
+        Route::middleware('api')->prefix('api')->group(__DIR__.'/routes/api.php');
+
+        // Attach a relation to the core User model from the outside -
+        // the core class itself is never edited to know about Orders.
+        User::resolveRelationUsing(
+            'ticketingOrders',
+            fn (User $user) => $user->hasMany(Order::class, 'user_id'),
+        );
+
+        $this->app->make(ProfileEnricherRegistry::class)
+            ->register(new TicketingProfileEnricher);
+    }
+}
