@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -12,8 +13,26 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        // The framework's own ApplicationBuilder::withMiddleware() always
+        // pre-registers `redirectGuestsTo(fn () => route('login'))` before
+        // this callback runs. This app is a pure JSON API with no "login"
+        // route to redirect to, so that default must be overridden here -
+        // otherwise building the AuthenticationException for an
+        // unauthenticated request crashes outright (route('login') throws
+        // RouteNotFoundException while the exception's own redirect target
+        // is being resolved, before our render() callback below ever sees
+        // an AuthenticationException to handle).
+        $middleware->redirectGuestsTo(fn () => null);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // Belt and braces: even with the above in place, Laravel's default
+        // unauthenticated() handler still falls back to route('login') for
+        // any request that doesn't explicitly ask for JSON (e.g. a bare
+        // browser navigation with no Accept header). Rendering this
+        // unconditionally ourselves is correct here since every route in
+        // this app is an API route.
+        $exceptions->render(fn (AuthenticationException $e) => response()->json(
+            ['message' => $e->getMessage()],
+            401,
+        ));
     })->create();

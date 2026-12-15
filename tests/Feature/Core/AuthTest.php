@@ -15,6 +15,18 @@ class AuthTest extends TestCase
         $this->getJson('/api/users')->assertUnauthorized();
     }
 
+    public function test_an_unauthenticated_request_without_an_accept_header_still_gets_a_clean_401(): void
+    {
+        // Regression test: a bare request (e.g. a browser navigation, or
+        // any client that doesn't send "Accept: application/json") used to
+        // crash with a 500 "Route [login] not defined" instead of a 401,
+        // because this is a pure API with no web login route to redirect
+        // an unauthenticated visitor to. See bootstrap/app.php.
+        $this->get('/api/users')
+            ->assertUnauthorized()
+            ->assertJson(['message' => 'Unauthenticated.']);
+    }
+
     public function test_user_can_log_in_and_receive_a_token(): void
     {
         $user = User::factory()->create(['password' => bcrypt('password123')]);
