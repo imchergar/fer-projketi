@@ -7,11 +7,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Ticketing\Enums\FiscalizationStatus;
 use Modules\Ticketing\Enums\OrderStatus;
+use Modules\Ticketing\Exceptions\CardDeclinedException;
 use Modules\Ticketing\Exceptions\PaymentVerificationException;
 use Modules\Ticketing\Exceptions\SoldOutException;
 use Modules\Ticketing\Jobs\ReportOrderToFiscalizationJob;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Models\Order;
+use Modules\Ticketing\Services\Payment\Card;
 use Modules\Ticketing\Services\Payment\PaymentGatewayInterface;
 use Modules\Ticketing\Services\Payment\PaymentVerifier;
 
@@ -40,14 +42,22 @@ class TicketPurchaseService
      * order - guest or not - stays tied to a CRM user, same as the core
      * assignment's "korisnik uvijek ostaje isti" principle.
      *
+     * $card drives the simulated gateway's outcome (see
+     * SimulatedPaymentGateway::TEST_CARDS) - defaults to an always-approved
+     * card for internal callers (tests, admin actions) that have no real
+     * checkout form behind them.
+     *
      * @param  array{buyer_type: string, first_name: string, last_name: string, email: string, phone: string, address: string, company_name?: string, oib?: string}|null  $buyer
      *
      * @throws SoldOutException when there aren't enough tickets left
+     * @throws CardDeclinedException when the card is declined/expired/cancelled
      * @throws PaymentVerificationException if the gateway's signature doesn't check out
      */
-    public function purchase(User $user, Event $event, int $quantity, ?array $buyer = null): Order
+    public function purchase(User $user, Event $event, int $quantity, ?array $buyer = null, ?Card $card = null): Order
     {
-        return DB::transaction(function () use ($user, $event, $quantity, $buyer) {
+        $card ??= Card::fakeApproved();
+
+        return DB::transaction(function () use ($user, $event, $quantity, $buyer, $card) {
             $updated = DB::table('ticketing_events')
                 ->where('id', $event->id)
                 ->whereRaw('tickets_sold + ? <= capacity', [$quantity])
@@ -71,7 +81,7 @@ class TicketPurchaseService
                 ...($buyer ? [...$buyer, 'guest_token' => Str::random(40)] : []),
             ]);
 
-            $this->chargeAndVerify($order);
+            $this->chargeAndVerify($order, $card);
 
             $tickets = collect(range(1, $quantity))->map(fn () => [
                 'order_id' => $order->id,
@@ -101,11 +111,12 @@ class TicketPurchaseService
      * alongside the verification outcome, signature included, so the
      * record can be re-audited later without re-trusting anything.
      *
+     * @throws CardDeclinedException
      * @throws PaymentVerificationException
      */
-    private function chargeAndVerify(Order $order): void
+    private function chargeAndVerify(Order $order, Card $card): void
     {
-        $charge = $this->gateway->charge($order);
+        $charge = $this->gateway->charge($order, $card);
         $verified = $this->verifier->verify($charge->payload, $charge->signature);
 
         $order->payment()->create([

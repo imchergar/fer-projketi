@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Modules\Ticketing\Exceptions\CardDeclinedException;
 use Modules\Ticketing\Exceptions\PaymentVerificationException;
 use Modules\Ticketing\Exceptions\SoldOutException;
 use Modules\Ticketing\Http\Requests\GuestPurchaseTicketsRequest;
@@ -14,6 +15,7 @@ use Modules\Ticketing\Http\Requests\PurchaseTicketsRequest;
 use Modules\Ticketing\Http\Resources\OrderResource;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Models\Order;
+use Modules\Ticketing\Services\Payment\Card;
 use Modules\Ticketing\Services\TicketPurchaseService;
 use OpenApi\Attributes as OA;
 
@@ -71,13 +73,19 @@ class OrderController extends Controller
         description: 'Atomična kupnja - vidi TicketPurchaseService za garanciju protiv pretprodaje. Plaćanje je simulirano, ali potpisano i verificirano (HMAC-SHA256).',
         parameters: [new OA\Parameter(name: 'event', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
-            required: ['quantity'],
-            properties: [new OA\Property(property: 'quantity', type: 'integer', minimum: 1, maximum: 20, example: 2)],
+            required: ['quantity', 'card_name', 'card_number', 'card_expiry', 'card_cvv'],
+            properties: [
+                new OA\Property(property: 'quantity', type: 'integer', minimum: 1, maximum: 20, example: 2),
+                new OA\Property(property: 'card_name', type: 'string'),
+                new OA\Property(property: 'card_number', type: 'string', description: 'Vidi SimulatedPaymentGateway::TEST_CARDS za testne brojeve i njihove ishode'),
+                new OA\Property(property: 'card_expiry', type: 'string', example: '12/30'),
+                new OA\Property(property: 'card_cvv', type: 'string', example: '123'),
+            ],
         )),
         responses: [
             new OA\Response(response: 201, description: 'Narudžba uspješna'),
             new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica'),
-            new OA\Response(response: 402, description: 'Potpis plaćanja nije uspio verifikaciju'),
+            new OA\Response(response: 402, description: 'Kartica odbijena/istekla/otkazana, ili potpis plaćanja nije uspio verifikaciju'),
         ],
     )]
     public function purchase(
@@ -90,14 +98,25 @@ class OrderController extends Controller
                 $request->user(),
                 $event,
                 $request->integer('quantity'),
+                card: $this->cardFromRequest($request),
             );
         } catch (SoldOutException $e) {
             return response()->json(['message' => $e->getMessage()], 409);
-        } catch (PaymentVerificationException $e) {
+        } catch (CardDeclinedException|PaymentVerificationException $e) {
             return response()->json(['message' => $e->getMessage()], 402);
         }
 
         return (new OrderResource($order))->response()->setStatusCode(201);
+    }
+
+    private function cardFromRequest(Request $request): Card
+    {
+        return new Card(
+            $request->string('card_name')->toString(),
+            $request->string('card_number')->toString(),
+            $request->string('card_expiry')->toString(),
+            $request->string('card_cvv')->toString(),
+        );
     }
 
     #[OA\Post(
@@ -117,11 +136,16 @@ class OrderController extends Controller
                 new OA\Property(property: 'address', type: 'string'),
                 new OA\Property(property: 'company_name', type: 'string', description: 'Obavezno za buyer_type=business'),
                 new OA\Property(property: 'oib', type: 'string', description: 'Obavezno za buyer_type=business, 11 znamenki s valjanom kontrolnom znamenkom'),
+                new OA\Property(property: 'card_name', type: 'string'),
+                new OA\Property(property: 'card_number', type: 'string', description: 'Vidi SimulatedPaymentGateway::TEST_CARDS za testne brojeve i njihove ishode'),
+                new OA\Property(property: 'card_expiry', type: 'string', example: '12/30'),
+                new OA\Property(property: 'card_cvv', type: 'string', example: '123'),
             ],
         )),
         responses: [
             new OA\Response(response: 201, description: 'Narudžba uspješna - response uključuje guest_token za kasniji pristup narudžbi'),
             new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica'),
+            new OA\Response(response: 402, description: 'Kartica odbijena/istekla/otkazana'),
             new OA\Response(response: 422, description: 'Validacijska greška (npr. neispravan OIB)'),
         ],
     )]
@@ -154,10 +178,11 @@ class OrderController extends Controller
                     'buyer_type', 'first_name', 'last_name', 'email',
                     'phone', 'address', 'company_name', 'oib',
                 ])->all(),
+                $this->cardFromRequest($request),
             );
         } catch (SoldOutException $e) {
             return response()->json(['message' => $e->getMessage()], 409);
-        } catch (PaymentVerificationException $e) {
+        } catch (CardDeclinedException|PaymentVerificationException $e) {
             return response()->json(['message' => $e->getMessage()], 402);
         }
 

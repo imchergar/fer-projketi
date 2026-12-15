@@ -23,6 +23,10 @@ class GuestCheckoutTest extends TestCase
             'email' => 'ana@example.com',
             'phone' => '0911234567',
             'address' => 'Ilica 1, Zagreb',
+            'card_name' => 'Ana Anić',
+            'card_number' => '4242424242424242',
+            'card_expiry' => '12/30',
+            'card_cvv' => '123',
         ], $overrides);
     }
 

@@ -63,15 +63,17 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-54 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+61 test, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
 pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
 **fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
 WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
 retry/backoff, **plaćanje - potpis se stvarno provjerava** (test da
-krivotvoren payload pada na provjeri), **kupnja bez računa** (gost,
-poslovni subjekt, OIB validacija, pristup narudžbi preko guest_token),
-admin panel i Swagger docs (Basic Auth), profil koji povlači podatke iz
-modula, i dimni test da se UI stranice rendaju.
+krivotvoren payload pada na provjeri), **testne kartice** (uspjeh/odbijena/
+istekla/otkazana, Luhn validacija, odbijena kartica ne ostavlja trag),
+**kupnja bez računa** (gost, poslovni subjekt, OIB validacija, pristup
+narudžbi preko guest_token), admin panel i Swagger docs (Basic Auth),
+profil koji povlači podatke iz modula, i dimni test da se UI stranice
+rendaju.
 
 UI (`public/assets/app.js`) namjerno nema vlastite automatske testove izvan
 tog dimnog testa: to je tanak, bezstanišan klijent nad već opsežno testiranim
@@ -258,6 +260,42 @@ Gost nema sesiju da dokaže da je njegova narudžba njegova, pa
 stringu (`hash_equals`, vidi `OrderController::show()`) - ta ruta zato
 namjerno nije pod `auth:sanctum` middlewareom, provjera vlasništva radi se
 ručno unutra jer postoje dva različita valjana načina da se dokaže.
+
+### Kartica + 3D Secure + testne kartice
+
+Nakon unosa narudžbe (prijavljen ili gost), oba puta vode na isti korak:
+unos kartice, pa simulirana 3D Secure potvrda, pa "procesiranje" - vizualno
+isti koraci kao na WSPay/CorvusPay/Stripe Checkout dijagramu (banka traži
+potvrdu, pa obrada, pa povratak u webshop s ishodom). Broj kartice se
+provjerava Luhn checksumom (`Modules\Ticketing\Rules\ValidCardNumber`, isti
+standard - ISO/IEC 7812 - koji koristi svaki pravi checkout).
+
+Ishod ne ovisi o slučaju - vodi ga broj kartice, baš kao test mode svakog
+pravog gatewaya (ovi konkretni brojevi su Stripeovi javno dokumentirani
+testni brojevi, ponovno iskorišteni ovdje jer su već Luhn-validni i mnogi
+developeri ih prepoznaju; vidi `stripe.com/docs/testing`):
+
+| Broj kartice | Ishod |
+|---|---|
+| `4242 4242 4242 4242` | ✅ uspješno plaćanje |
+| `4000 0000 0000 0002` | ❌ odbijena kartica |
+| `4000 0000 0000 0069` | 📅 istekla kartica |
+| `4000 0000 0000 9995` | 🚫 kupac otkazuje autorizaciju |
+
+Svi ostali Luhn-validni brojevi prolaze, **osim** ako je upisan datum
+isteka stvarno u prošlosti - `SimulatedPaymentGateway::evaluate()` tada
+odbija i njih, ne samo imenovanu testnu karticu, jer prava provjera datuma
+mora vrijediti neovisno o posebnim test-brojevima. Odbijena/istekla/
+otkazana kartica ne ostavlja trag: cijela `DB::transaction()` u
+`TicketPurchaseService::purchase()` se vrati natrag (ulaznica, narudžba,
+payment zapis - ništa nije stvoreno), testirano u
+`TestCardTest::test_a_declined_card_reserves_no_ticket_and_creates_no_order`.
+
+Klik "Odustani" na 3D Secure ekranu (korisnik stvarno odustane usred
+autorizacije, ne čeka test-karticu) vodi na istu cancel stranicu s
+razlogom "Kupac je zatvorio prozor autorizacije." - dvije stvari koje
+oboje znače "kupac je odustao", ali jedna je UI akcija a druga unaprijed
+definiran ishod kartice, pa su obje pokrivene.
 
 ## Fiskalizacija: asinkrono, idempotentno, s ograničenim brojem pokušaja
 

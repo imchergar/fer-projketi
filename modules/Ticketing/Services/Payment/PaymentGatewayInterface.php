@@ -2,6 +2,7 @@
 
 namespace Modules\Ticketing\Services\Payment;
 
+use Modules\Ticketing\Exceptions\CardDeclinedException;
 use Modules\Ticketing\Models\Order;
 
 /**
@@ -11,5 +12,9 @@ use Modules\Ticketing\Models\Order;
  */
 interface PaymentGatewayInterface
 {
-    public function charge(Order $order): PaymentCharge;
+    /**
+     * @throws CardDeclinedException when the card is declined/expired/the
+     *                               cardholder cancels authorization
+     */
+    public function charge(Order $order, Card $card): PaymentCharge;
 }

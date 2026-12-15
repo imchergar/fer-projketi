@@ -3,6 +3,7 @@
 namespace Modules\Ticketing\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Modules\Ticketing\Rules\ValidCardNumber;
 
 class PurchaseTicketsRequest extends FormRequest
 {
@@ -18,6 +19,21 @@ class PurchaseTicketsRequest extends FormRequest
     {
         return [
             'quantity' => ['required', 'integer', 'min:1', 'max:20'],
+            'card_name' => ['required', 'string', 'max:255'],
+            'card_number' => ['required', new ValidCardNumber],
+            'card_expiry' => ['required', 'regex:/^\d{2}\/\d{2}$/'],
+            'card_cvv' => ['required', 'digits_between:3,4'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'card_name.required' => 'Unesite ime i prezime s kartice.',
+            'card_number.required' => 'Unesite broj kartice.',
+            'card_expiry.required' => 'Unesite datum isteka kartice.',
+            'card_expiry.regex' => 'Datum isteka mora biti u obliku MM/GG.',
+            'card_cvv.required' => 'Unesite CVV/CVC broj.',
         ];
     }
 }

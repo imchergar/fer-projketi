@@ -490,12 +490,13 @@
     function renderAuthenticatedPay(body, eventId, quantity, summaryHtml, total) {
         body.innerHTML = `
             ${summaryHtml}
-            <p class="muted">Kartica se ne traži - plaćanje je simulirano, ali se generira i
-               potpisuje stvarni transakcijski zapis (vidi README).</p>
-            <button type="button" class="btn btn-primary btn-block" id="payBtn">Plati ${formatMoney(total)}</button>
-            <button type="button" class="btn btn-block" id="payCancelBtn" style="margin-top:8px">Odustani</button>
-            <p class="error hidden" id="checkoutError"></p>
+            <form id="payForm">
+                ${cardFieldsHtml()}
+                <button type="submit" class="btn btn-primary btn-block">Plati ${formatMoney(total)}</button>
+                <button type="button" class="btn btn-block" id="payCancelBtn" style="margin-top:8px">Odustani</button>
+            </form>
         `;
+        wireCardInputFormatting(document.getElementById('payForm'));
 
         document.getElementById('payCancelBtn').addEventListener('click', () => {
             // User-initiated cancel before paying - nothing was ever
@@ -503,15 +504,25 @@
             window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent('Kupac je odustao od plaćanja.');
         });
 
-        document.getElementById('payBtn').addEventListener('click', async (e) => {
-            e.target.disabled = true;
-            e.target.textContent = 'Obrada…';
+        document.getElementById('payForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const card = cardFieldsFromForm(e.target);
+
+            const confirmed = await runThreeDSecureStep(body, total);
+            if (!confirmed) {
+                window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent('Kupac je zatvorio prozor autorizacije.');
+                return;
+            }
+            runProcessingStep(body);
+
             try {
-                const res = await api(`/events/${eventId}/purchase`, { method: 'POST', body: { quantity } });
+                await sleep(900);
+                const res = await api(`/events/${eventId}/purchase`, { method: 'POST', body: { quantity, ...card } });
                 window.location.href = '/placanje/uspjeh?order=' + res.data.id;
             } catch (err) {
-                // Sold out, validation error, payment verification failure,
-                // session expired, etc. - all land on the cancelled page.
+                // Sold out, declined/expired/cancelled card, payment
+                // verification failure, session expired, etc. - all land
+                // on the cancelled page with their own reason.
                 window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent(err.message);
             }
         });
@@ -535,7 +546,7 @@
         const pane = document.getElementById('choicePane');
         const showGuest = () => {
             pane.innerHTML = guestFormHtml(total);
-            wireGuestForm(eventId, quantity, total);
+            wireGuestForm(body, eventId, quantity, total);
         };
         const showLogin = () => {
             pane.innerHTML = `
@@ -622,15 +633,16 @@
                     <label>Naziv tvrtke<input name="company_name"></label>
                     <label>OIB tvrtke<input name="oib" maxlength="11" placeholder="11 znamenki"></label>
                 </div>
-                <p class="error hidden" id="guestFormError"></p>
+                ${cardFieldsHtml()}
                 <button type="submit" class="btn btn-primary btn-block">Plati ${formatMoney(total)}</button>
             </form>
         `;
     }
 
-    function wireGuestForm(eventId, quantity, total) {
+    function wireGuestForm(body, eventId, quantity, total) {
         const form = document.getElementById('guestForm');
         const businessFields = document.getElementById('businessFields');
+        wireCardInputFormatting(form);
 
         form.querySelectorAll('input[name="buyer_type"]').forEach((radio) => {
             radio.addEventListener('change', () => {
@@ -644,14 +656,17 @@
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             const data = new FormData(form);
-            const errorEl = document.getElementById('guestFormError');
-            errorEl.classList.add('hidden');
+            const card = cardFieldsFromForm(form);
 
-            const submitBtn = form.querySelector('button[type="submit"]');
-            submitBtn.disabled = true;
-            submitBtn.textContent = 'Obrada…';
+            const confirmed = await runThreeDSecureStep(body, total);
+            if (!confirmed) {
+                window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent('Kupac je zatvorio prozor autorizacije.');
+                return;
+            }
+            runProcessingStep(body);
 
             try {
+                await sleep(900);
                 const res = await api(`/events/${eventId}/purchase-guest`, {
                     method: 'POST',
                     body: {
@@ -664,18 +679,99 @@
                         address: data.get('address'),
                         company_name: data.get('company_name') || undefined,
                         oib: data.get('oib') || undefined,
+                        ...card,
                     },
                 });
                 const order = res.data;
                 window.location.href = `/placanje/uspjeh?order=${order.id}`
                     + (order.guest_token ? `&guest_token=${encodeURIComponent(order.guest_token)}` : '');
             } catch (err) {
-                errorEl.textContent = err.message;
-                errorEl.classList.remove('hidden');
-                submitBtn.disabled = false;
-                submitBtn.textContent = `Plati ${formatMoney(total)}`;
+                window.location.href = '/placanje/otkazano?reason=' + encodeURIComponent(err.message);
             }
         });
+    }
+
+    // ---------------------------------------------------------------------
+    // Card entry + simulated 3D Secure / processing steps, shared by the
+    // authenticated and guest checkout forms. Test card numbers are shown
+    // directly on the form - the same idea as Stripe's/WSPay's published
+    // test cards - so every outcome is reliably reproducible instead of
+    // random (see Modules\Ticketing\Services\Payment\SimulatedPaymentGateway).
+    // ---------------------------------------------------------------------
+    function cardFieldsHtml() {
+        return `
+            <label>Ime i prezime na kartici<input name="card_name" required autocomplete="cc-name"></label>
+            <label>Broj kartice<input name="card_number" inputmode="numeric" maxlength="19" required autocomplete="cc-number" placeholder="4242 4242 4242 4242"></label>
+            <div class="card-row">
+                <label>Vrijedi do<input name="card_expiry" inputmode="numeric" maxlength="5" required autocomplete="cc-exp" placeholder="MM/GG"></label>
+                <label>CVV/CVC<input name="card_cvv" inputmode="numeric" maxlength="4" required autocomplete="cc-csc" placeholder="123"></label>
+            </div>
+            <div class="test-cards-hint">
+                <strong>Testne kartice</strong>
+                <div>✅ 4242 4242 4242 4242 — uspješno plaćanje</div>
+                <div>❌ 4000 0000 0000 0002 — odbijena kartica</div>
+                <div>📅 4000 0000 0000 0069 — istekla kartica</div>
+                <div>🚫 4000 0000 0000 9995 — kupac otkazuje autorizaciju</div>
+            </div>
+        `;
+    }
+
+    function wireCardInputFormatting(form) {
+        form.card_number.addEventListener('input', (e) => {
+            const digits = e.target.value.replace(/\D/g, '').slice(0, 19);
+            e.target.value = digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+        });
+        form.card_expiry.addEventListener('input', (e) => {
+            const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+            e.target.value = digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
+        });
+        form.card_cvv.addEventListener('input', (e) => {
+            e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
+        });
+    }
+
+    function cardFieldsFromForm(form) {
+        const data = new FormData(form);
+        return {
+            card_name: data.get('card_name'),
+            card_number: data.get('card_number'),
+            card_expiry: data.get('card_expiry'),
+            card_cvv: data.get('card_cvv'),
+        };
+    }
+
+    // Mimics step 3 of a redirect-based gateway (WSPay/CorvusPay/Stripe):
+    // a bank-hosted confirmation prompt. Resolves true if the "customer"
+    // confirms, false if they back out - either way, nothing is charged
+    // until this resolves and the actual purchase API call is made.
+    function runThreeDSecureStep(container, total) {
+        return new Promise((resolve) => {
+            container.innerHTML = `
+                <div class="threeds-box">
+                    <div class="threeds-bank">🏦 Banka — potvrda plaćanja</div>
+                    <p class="muted">Potvrdite plaćanje u svojoj bankovnoj aplikaciji (mToken)</p>
+                    <div class="threeds-amount">${formatMoney(total)}</div>
+                    <button type="button" class="btn btn-primary btn-block" id="threeDsConfirm">POTVRDI</button>
+                    <button type="button" class="btn btn-block" id="threeDsCancel" style="margin-top:8px">Odustani</button>
+                </div>
+            `;
+            document.getElementById('threeDsConfirm').addEventListener('click', () => resolve(true));
+            document.getElementById('threeDsCancel').addEventListener('click', () => resolve(false));
+        });
+    }
+
+    function runProcessingStep(container) {
+        container.innerHTML = `
+            <div class="processing-box">
+                <div class="spinner-lg"></div>
+                <p>Autorizacija transakcije u tijeku…</p>
+                <p class="muted">Ne zatvarajte ovaj prozor.</p>
+            </div>
+        `;
+    }
+
+    function sleep(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
     }
 
     async function renderPaymentDone(orderId, guestToken) {
