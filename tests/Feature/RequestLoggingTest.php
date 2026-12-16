@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\RequestLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\Ticketing\Models\Event;
 use Tests\TestCase;
 
 /**
@@ -63,5 +64,67 @@ class RequestLoggingTest extends TestCase
             ->get('/admin/ticketing/logs?errors_only=1');
 
         $response->assertOk()->assertSee('/api/login', false)->assertDontSee('/api/events', false);
+    }
+
+    public function test_every_request_gets_a_unique_id_echoed_back_on_the_response(): void
+    {
+        $response = $this->getJson('/api/events');
+        $headerId = $response->headers->get('X-Request-Id');
+
+        $this->assertNotEmpty($headerId);
+
+        $log = RequestLog::where('path', '/api/events')->latest('id')->first();
+        $this->assertSame($headerId, $log->request_id);
+    }
+
+    public function test_a_caller_supplied_request_id_is_honoured_instead_of_generating_a_new_one(): void
+    {
+        $response = $this->getJson('/api/events', ['X-Request-Id' => 'caller-supplied-id-123']);
+
+        $this->assertSame('caller-supplied-id-123', $response->headers->get('X-Request-Id'));
+        $this->assertDatabaseHas('request_logs', [
+            'path' => '/api/events',
+            'request_id' => 'caller-supplied-id-123',
+        ]);
+    }
+
+    public function test_the_admin_logs_page_can_be_searched_by_request_id(): void
+    {
+        $response = $this->getJson('/api/events');
+        $requestId = $response->headers->get('X-Request-Id');
+
+        $found = $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+            ->get('/admin/ticketing/logs?q='.$requestId);
+        $found->assertOk()->assertSee($requestId, false);
+
+        $notFound = $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+            ->get('/admin/ticketing/logs?q=no-such-id-exists');
+        $notFound->assertOk()->assertDontSee($requestId, false);
+    }
+
+    public function test_the_admin_logs_page_can_be_searched_by_request_body_content(): void
+    {
+        $this->postJson('/api/login', ['email' => 'findme@example.com', 'password' => 'wrong']);
+
+        $response = $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+            ->get('/admin/ticketing/logs?q=findme@example.com');
+
+        $response->assertOk()->assertSee('findme@example.com', false);
+    }
+
+    public function test_the_response_body_is_stored_in_full_not_truncated(): void
+    {
+        // The event list response for a few seeded events comfortably
+        // exceeds what the old 2000-character truncation allowed through -
+        // the admin "Logovi" view needs the whole thing, not a clipped
+        // excerpt.
+        Event::factory()->count(30)->create();
+
+        $this->getJson('/api/events');
+
+        $log = RequestLog::where('path', '/api/events')->latest('id')->first();
+
+        $this->assertGreaterThan(2000, strlen($log->response_body));
+        $this->assertStringNotContainsString('skraćeno', $log->response_body);
     }
 }

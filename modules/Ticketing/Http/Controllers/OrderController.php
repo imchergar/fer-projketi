@@ -26,7 +26,11 @@ class OrderController extends Controller
         tags: ['Narudžbe'],
         security: [['sanctum' => []]],
         description: 'Narudžbe prijavljenog korisnika.',
-        responses: [new OA\Response(response: 200, description: 'Stranicirana lista narudžbi')],
+        responses: [new OA\Response(response: 200, description: 'Stranicirana lista narudžbi (uključuje ulaznice i plaćanje)', content: new OA\JsonContent(properties: [
+            new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/Order')),
+            new OA\Property(property: 'links', ref: '#/components/schemas/PaginationLinks'),
+            new OA\Property(property: 'meta', ref: '#/components/schemas/PaginationMeta'),
+        ]))],
     )]
     public function index(Request $request)
     {
@@ -48,8 +52,11 @@ class OrderController extends Controller
             new OA\Parameter(name: 'guest_token', in: 'query', schema: new OA\Schema(type: 'string')),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Detalji narudžbe'),
-            new OA\Response(response: 403, description: 'Nije vlasnik i guest_token se ne poklapa'),
+            new OA\Response(response: 200, description: 'Detalji narudžbe', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')],
+            )),
+            new OA\Response(response: 403, description: 'Nije vlasnik i guest_token se ne poklapa', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 404, description: 'Nepostojeća narudžba', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
         ],
     )]
     public function show(Request $request, Order $order)
@@ -83,9 +90,16 @@ class OrderController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 201, description: 'Narudžba uspješna'),
-            new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica'),
-            new OA\Response(response: 402, description: 'Kartica odbijena/istekla/otkazana, ili potpis plaćanja nije uspio verifikaciju'),
+            new OA\Response(response: 201, description: 'Narudžba uspješna - ulaznice su generirane, email i fiskalizacija su zakazani asinkrono', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')],
+            )),
+            new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'message', type: 'string', example: 'Nažalost, nema dovoljno dostupnih ulaznica za ovaj događaj.')],
+            )),
+            new OA\Response(response: 402, description: 'Kartica odbijena/istekla/otkazana, ili potpis plaćanja nije uspio verifikaciju', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'message', type: 'string', example: 'Kartica je odbijena.')],
+            )),
+            new OA\Response(response: 422, description: 'Validacijska greška (npr. neispravan broj kartice)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function purchase(
@@ -143,10 +157,16 @@ class OrderController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 201, description: 'Narudžba uspješna - response uključuje guest_token za kasniji pristup narudžbi'),
-            new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica'),
-            new OA\Response(response: 402, description: 'Kartica odbijena/istekla/otkazana'),
-            new OA\Response(response: 422, description: 'Validacijska greška (npr. neispravan OIB)'),
+            new OA\Response(response: 201, description: 'Narudžba uspješna - response uključuje guest_token za kasniji pristup narudžbi (GET /orders/{order}?guest_token=...)', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')],
+            )),
+            new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'message', type: 'string', example: 'Nažalost, nema dovoljno dostupnih ulaznica za ovaj događaj.')],
+            )),
+            new OA\Response(response: 402, description: 'Kartica odbijena/istekla/otkazana', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'message', type: 'string', example: 'Kartica je odbijena.')],
+            )),
+            new OA\Response(response: 422, description: 'Validacijska greška (npr. neispravan OIB ili broj kartice)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function purchaseAsGuest(

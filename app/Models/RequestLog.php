@@ -16,7 +16,7 @@ class RequestLog extends Model
     public $timestamps = false;
 
     protected $fillable = [
-        'method', 'path', 'status_code', 'duration_ms', 'ip_address',
+        'request_id', 'method', 'path', 'status_code', 'duration_ms', 'ip_address',
         'user_id', 'request_body', 'response_body', 'error_message', 'created_at',
     ];
 

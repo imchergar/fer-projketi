@@ -26,8 +26,13 @@ class AuthController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 201, description: 'Račun kreiran, odmah prijavljen (token)'),
-            new OA\Response(response: 422, description: 'Validacijska greška (npr. email već zauzet)'),
+            new OA\Response(response: 201, description: 'Račun kreiran, odmah prijavljen (token)', content: new OA\JsonContent(
+                properties: [new OA\Property(property: 'data', properties: [
+                    new OA\Property(property: 'user', ref: '#/components/schemas/User'),
+                    new OA\Property(property: 'token', type: 'string', description: 'Sanctum Bearer token za sljedeće pozive', example: '1|aBcDeFgH...'),
+                ], type: 'object')],
+            )),
+            new OA\Response(response: 422, description: 'Validacijska greška (npr. email već zauzet)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function register(Request $request)
@@ -64,11 +69,11 @@ class AuthController extends Controller
         responses: [
             new OA\Response(response: 200, description: 'Token za Bearer autorizaciju', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', properties: [
-                    new OA\Property(property: 'user', type: 'object'),
-                    new OA\Property(property: 'token', type: 'string'),
+                    new OA\Property(property: 'user', ref: '#/components/schemas/User'),
+                    new OA\Property(property: 'token', type: 'string', example: '1|aBcDeFgH...'),
                 ], type: 'object')],
             )),
-            new OA\Response(response: 422, description: 'Pogrešni podaci za prijavu'),
+            new OA\Response(response: 422, description: 'Pogrešni podaci za prijavu', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function login(Request $request)
@@ -97,8 +102,10 @@ class AuthController extends Controller
     }
 
     #[OA\Post(path: '/logout', tags: ['Auth'], security: [['sanctum' => []]], responses: [
-        new OA\Response(response: 200, description: 'Odjavljen'),
-        new OA\Response(response: 401, description: 'Nije prijavljen'),
+        new OA\Response(response: 200, description: 'Odjavljen - trenutni token je uništen', content: new OA\JsonContent(
+            properties: [new OA\Property(property: 'message', type: 'string', example: 'Odjavljen.')],
+        )),
+        new OA\Response(response: 401, description: 'Nije prijavljen', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
     ])]
     public function logout(Request $request)
     {
@@ -108,8 +115,10 @@ class AuthController extends Controller
     }
 
     #[OA\Get(path: '/me', tags: ['Auth'], security: [['sanctum' => []]], responses: [
-        new OA\Response(response: 200, description: 'Trenutno prijavljeni korisnik'),
-        new OA\Response(response: 401, description: 'Nije prijavljen'),
+        new OA\Response(response: 200, description: 'Trenutno prijavljeni korisnik', content: new OA\JsonContent(
+            properties: [new OA\Property(property: 'data', ref: '#/components/schemas/User')],
+        )),
+        new OA\Response(response: 401, description: 'Nije prijavljen', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
     ])]
     public function me(Request $request)
     {

@@ -82,16 +82,31 @@ class AdminController extends Controller
      * - this tab just reads it. A module depending on a core model is the
      * normal direction (same as Order -> User); the core still has no idea
      * this admin view, or Ticketing itself, exists.
+     *
+     * `q` searches across the request id, path, IP, error message, and the
+     * raw request/response bodies - whatever an operator remembers about a
+     * call (an order id, an email, a code) is more likely to be in one of
+     * those than in the path alone.
      */
     public function logs(Request $request)
     {
+        $search = trim((string) $request->query('q'));
+
         $logs = RequestLog::query()
             ->when($request->boolean('errors_only'), fn ($q) => $q->where('status_code', '>=', 400))
+            ->when($search !== '', fn ($q) => $q->where(function ($q) use ($search) {
+                $q->where('path', 'like', "%{$search}%")
+                    ->orWhere('request_id', 'like', "%{$search}%")
+                    ->orWhere('ip_address', 'like', "%{$search}%")
+                    ->orWhere('error_message', 'like', "%{$search}%")
+                    ->orWhere('request_body', 'like', "%{$search}%")
+                    ->orWhere('response_body', 'like', "%{$search}%");
+            }))
             ->latest('id')
             ->paginate(50)
             ->withQueryString();
 
-        return view('ticketing::admin.logs', ['logs' => $logs]);
+        return view('ticketing::admin.logs', ['logs' => $logs, 'search' => $search]);
     }
 
     /**
