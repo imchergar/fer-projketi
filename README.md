@@ -21,10 +21,12 @@ docker compose exec app php artisan db:seed
   ručno isprobavanje onoga što API radi.
 - API: `http://localhost:8000/api`
 - API dokumentacija (Swagger/OpenAPI): `http://localhost:8000/api/documentation`
-  - Basic Auth protiv **pravog CRM korisnika**: `master@example.com` /
-    `password` (seeded) - vidi "Uloge i admin panel" ispod.
+  - Basic Auth: `admin` / `admin` (jedna dijeljena lozinka, konfigurabilno
+    preko `SWAGGER_BASIC_USER` / `SWAGGER_BASIC_PASSWORD`) - vidi "Uloge"
+    i "Admin panel i API docs" ispod.
 - Admin panel (Ticketing modul): `http://localhost:8000/admin/ticketing` -
-  iste credentials. Tri taba: Pregled (metrike), Narudžbe (storno/resend
+  Basic Auth protiv **pravog CRM korisnika**: `master@example.com` /
+  `password` (seeded). Tri taba: Pregled (metrike), Narudžbe (storno/resend
   fiskalizacije), Logovi (svaki API zahtjev/odgovor, greške crveno).
 - Demo korisnik (obična uloga, bez admin pristupa): `demo@example.com` / `password`
 - `docker compose up` diže: `app` (migrira pa servira na :8000), `queue-worker`
@@ -438,19 +440,27 @@ izravno):
 | Uloga | Smije |
 |---|---|
 | `user` (default) | Ništa posebno - obična CRM mušterija, koristi samo vlastiti račun preko API-ja. |
-| `support` | + Otvoriti operaterske površine: Swagger docs i admin panel (Pregled, Narudžbe-pregled, Logovi) - samo gledanje. |
-| `operator` | + Raditi nešto na tim površinama: stornirati narudžbu, ponovno poslati fiskalizaciju, skenirati ulaznicu na vratima. |
+| `support` | + Otvoriti admin panel (Pregled, Narudžbe-pregled, Logovi) - samo gledanje. |
+| `operator` | + Raditi nešto na admin panelu: stornirati narudžbu, ponovno poslati fiskalizaciju, skenirati ulaznicu na vratima. |
 | `master` | + Kreirati nove korisnike (`POST /api/users`) i mijenjati tuđu ulogu. |
 
-Dvije operaterske površine (Swagger, admin panel) zaštićene su HTTP Basic
-Authom koji se **ne provjerava protiv dijeljene lozinke**, nego protiv
-pravog CRM korisnika - email kao username, pravi hash lozinke
-(`App\Http\Middleware\EnsureBasicAdminAuth`), uz minimalno `support`.
-Razriješeni korisnik se veže na `$request` (`setUserResolver()`), pa dalje
-iza toga radi isti generički `App\Http\Middleware\EnsureMinimumRole`
-(`->middleware('role:operator')`) koji se koristi i na `auth:sanctum`
-rutama poput `POST /api/users` - middleware ne zna niti ga zanima kako je
-`$request->user()` popunjen, samo da li ta uloga doseže minimum.
+Admin panel je zaštićen HTTP Basic Authom koji se **ne provjerava protiv
+dijeljene lozinke**, nego protiv pravog CRM korisnika - email kao
+username, pravi hash lozinke (`App\Http\Middleware\EnsureBasicAdminAuth`),
+uz minimalno `support`. Razriješeni korisnik se veže na `$request`
+(`setUserResolver()`), pa dalje iza toga radi isti generički
+`App\Http\Middleware\EnsureMinimumRole` (`->middleware('role:operator')`)
+koji se koristi i na `auth:sanctum` rutama poput `POST /api/users` -
+middleware ne zna niti ga zanima kako je `$request->user()` popunjen,
+samo da li ta uloga doseže minimum.
+
+Swagger/API docs **namjerno nisu dio ovog sustava uloga** - to je samo
+referentna dokumentacija (read-only), ne operaterska površina gdje bi
+akcija trebala biti pripisiva konkretnoj osobi, pa je i dalje jedna
+dijeljena HTTP Basic lozinka (`admin`/`admin` po defaultu, mijenja se
+preko `SWAGGER_BASIC_USER` / `SWAGGER_BASIC_PASSWORD`,
+`App\Http\Middleware\EnsureSwaggerBasicAuth`), neovisna o CRM korisnicima
+i njihovim ulogama.
 
 Javna samoregistracija (`POST /api/register`) **nikad** ne čita `role` iz
 requesta - rezultat je uvijek obična `user` uloga, bez obzira što netko
@@ -468,16 +478,20 @@ Seedani računi za ručno testiranje: `master@example.com` / `password`
 
 ## Admin panel i API docs
 
-Dvije operaterske površine, obje iza istog HTTP Basic Auth-a provjerenog
-protiv pravog CRM korisnika (vidi "Uloge" iznad), namjerno **neovisne o
-Sanctumu** - `App\Http\Middleware\EnsureBasicAdminAuth`. Operater i dalje
-nije (nužno) CRM kupac u poslovnom smislu, ali je sad barem stvarna,
-imenovana osoba s vlastitim računom - svaka admin akcija je pripisiva
-konkretnom korisniku, ne "tko god je znao dijeljenu lozinku".
+Dvije operaterske površine, obje iza HTTP Basic Auth-a, ali namjerno s
+**različitim modelom provjere** (vidi "Uloge" iznad za zašto):
 
 - **`/api/documentation`** - Swagger UI generiran iz `#[OA\...]` atributa
   na kontrolerima (`darkaonline/l5-swagger`). Raw spec (`/docs`) je
-  jednako zaštićen - API površina se ne objavljuje javno.
+  jednako zaštićen - API površina se ne objavljuje javno. Jedna dijeljena
+  lozinka (`admin`/`admin` po defaultu, `SWAGGER_BASIC_USER` /
+  `SWAGGER_BASIC_PASSWORD`), ne CRM korisnik - dokumentacija je read-only
+  referenca, ne traži da akcija bude pripisiva konkretnoj osobi.
+- **`/admin/ticketing`** - provjerava pravi CRM račun i njegovu ulogu
+  (`App\Http\Middleware\EnsureBasicAdminAuth`), namjerno **neovisno o
+  Sanctumu**. Ovdje se stvarno nešto radi (storno, resend, scan) pa svaka
+  akcija mora biti pripisiva konkretnom korisniku, ne "tko god je znao
+  dijeljenu lozinku".
 - **`/admin/ticketing`** - živi unutar Ticketing modula
   (`modules/Ticketing/Http/Controllers/Admin/AdminController.php`),
   registriran iz `TicketingServiceProvider::boot()` - jezgra ni ovdje ne

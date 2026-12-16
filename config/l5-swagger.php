@@ -75,14 +75,18 @@ return [
              * to restrict access, e.g.:
              *   'api' => ['auth:sanctum'],
              */
-            // Protected with HTTP Basic Auth (admin/admin by default, see
-            // app/Http/Middleware/EnsureBasicAdminAuth.php) - both the UI
-            // page and the raw JSON spec, so the API surface isn't openly
-            // published.
+            // Protected with HTTP Basic Auth (admin/admin by default,
+            // configurable via SWAGGER_BASIC_USER / SWAGGER_BASIC_PASSWORD -
+            // see app/Http/Middleware/EnsureSwaggerBasicAuth.php and
+            // config/swagger_auth.php) - both the UI page and the raw JSON
+            // spec, so the API surface isn't openly published. Deliberately
+            // a single shared credential, not the per-CRM-user role check
+            // the admin panel uses (admin.basic) - docs are read-only
+            // reference material, not an operator action surface.
             'middleware' => [
-                'api' => ['admin.basic'],
+                'api' => ['swagger.basic'],
                 'asset' => [],
-                'docs' => ['admin.basic'],
+                'docs' => ['swagger.basic'],
                 'oauth2_callback' => [],
             ],
 

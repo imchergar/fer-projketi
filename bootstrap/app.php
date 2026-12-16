@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureBasicAdminAuth;
 use App\Http\Middleware\EnsureMinimumRole;
+use App\Http\Middleware\EnsureSwaggerBasicAuth;
 use App\Http\Middleware\LogApiRequests;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -27,13 +28,17 @@ return Application::configure(basePath: dirname(__DIR__))
         // an AuthenticationException to handle).
         $middleware->redirectGuestsTo(fn () => null);
 
-        // Shared by Swagger (config/l5-swagger.php) and the Ticketing
-        // module's admin panel - see EnsureBasicAdminAuth. 'role' is the
-        // generic "outrank this or get a 403" check (see
-        // EnsureMinimumRole) - usable after either admin.basic or
+        // 'admin.basic' guards the Ticketing admin panel against a real
+        // CRM user's role (see EnsureBasicAdminAuth). 'swagger.basic'
+        // guards the API docs with a single shared credential instead
+        // (see EnsureSwaggerBasicAuth) - read-only reference material, not
+        // an operator surface, so it doesn't need to be tied to a specific
+        // person. 'role' is the generic "outrank this or get a 403" check
+        // (see EnsureMinimumRole) - usable after either admin.basic or
         // auth:sanctum, since both populate $request->user().
         $middleware->alias([
             'admin.basic' => EnsureBasicAdminAuth::class,
+            'swagger.basic' => EnsureSwaggerBasicAuth::class,
             'role' => EnsureMinimumRole::class,
         ]);
 
