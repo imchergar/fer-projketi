@@ -64,7 +64,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-88 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+89 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
 pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
 **fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
 WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
@@ -462,8 +462,10 @@ korisnika.
       (mock + job) stvarno podržava siguran resend, ovo nije gumb koji
       slučajno ne pokvari ništa.
   - **Logovi** - svaki `/api/*` zahtjev/odgovor, redovi s greškom
-    (status ≥ 400) vizualno istaknuti crveno, filter "samo greške". Piše
-    ih `App\Http\Middleware\LogApiRequests` - **jezgrin** middleware
+    (status ≥ 400) vizualno istaknuti crveno, filter "samo greške", i
+    tekstualna pretraga (`?q=...`) po ID-u zahtjeva, putanji, IP-u, poruci
+    greške ili bilo čemu unutar samog sadržaja request/response tijela.
+    Piše ih `App\Http\Middleware\LogApiRequests` - **jezgrin** middleware
     (primijenjen na cijelu `api` grupu u `bootstrap/app.php`, ne na
     Ticketing specifično), pa hvata promet bilo kojeg budućeg modula bez
     da taj modul mora išta napraviti. Admin tab samo čita taj (jezgrin)
@@ -472,6 +474,33 @@ korisnika.
     (ili njegov admin panel) postoji. Lozinke i broj/CVV kartice se nikad
     ne spremaju u čitljivom obliku (`LogApiRequests::redact()`) -
     testirano u `RequestLoggingTest::test_password_and_card_fields_are_never_stored_in_plain_text`.
+
+    Svaki zahtjev dobiva **jedinstveni ID** (vraća se i kao `X-Request-Id`
+    zaglavlje odgovora - korisno za pronalaženje konkretnog poziva kasnije,
+    bez obzira pretražuje li se kroz admin ili izvan njega), mjeri se
+    **trajanje u milisekundama**, a tijela zahtjeva/odgovora se spremaju
+    **u cijelosti**, ne skraćena. U admin prikazu, klik na "Prikaži puni
+    request / response" otvara oba tijela kroz jednostavan JSON
+    "beautifier" (čisti JS u `logs.blade.php`): tijelo se ponovno
+    pretty-printa i bojom razdvaja ključeve/stringove/brojeve/booleane/null,
+    a sve što nije valjan JSON (npr. SVG barkod) jednostavno ostaje kao
+    običan tekst - bez vanjske biblioteke, samo regex nad već
+    HTML-escapanim sadržajem.
+
+    Bitan detalj oko redoslijeda middleware-a: `LogApiRequests` je
+    **prepended**, ne appended, na `api` grupu. Appended (kako je prvotno
+    bilo), sjedio bi *unutar* Laravelovog vlastitog `SubstituteBindings`
+    middleware-a - pa bi 404 od neispravnog ID-a u ruti (route model
+    binding ne nađe zapis, baci se prije nego ijedan kontroler uopće
+    krene) ili 429 od throttlea prošli kroz pipeline a da ih ovaj
+    middleware nikad ne vidi, dakle nikad se ne bi logirali. Prepended,
+    `LogApiRequests` omata cijelu grupu i hvata iznimku kroz
+    `try { $next($request) } catch`, renderira je identično kako bi je
+    renderirao defaultni Laravelov exception handler (`report()` +
+    `render()` preko `Illuminate\Contracts\Debug\ExceptionHandler`), i tek
+    onda logira rezultat - klijent dobiva bajt-po-bajt isti odgovor kao i
+    prije, samo što sada *svaki* zahtjev ostavi trag. Regresijski test:
+    `RequestLoggingTest::test_a_404_from_a_failed_route_model_binding_is_still_logged`.
 
 ## Ulaznice: broj karte, barkod, provjera na ulazu
 

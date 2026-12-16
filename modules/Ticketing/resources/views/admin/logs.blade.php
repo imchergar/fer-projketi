@@ -30,6 +30,21 @@
         }
         .log-detail-body h4 { margin: 0 0 6px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
         @media (max-width: 760px) { .log-detail-body { grid-template-columns: 1fr; } }
+        .log-detail-meta {
+            display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 10px;
+            font-size: 0.78rem; color: var(--muted);
+        }
+        .log-detail-meta code {
+            background: var(--surface); border: 1px solid var(--border); border-radius: 5px;
+            padding: 1px 6px; color: var(--text); font-size: 0.78rem; user-select: all;
+        }
+        /* JSON beautifier - plain log text stays untouched (not valid JSON),
+           only bodies that parse as JSON get re-rendered through this. */
+        .json-key { color: var(--accent-dark); font-weight: 600; }
+        .json-string { color: var(--success); }
+        .json-number { color: var(--info); }
+        .json-boolean { color: var(--warn); font-weight: 600; }
+        .json-null { color: var(--muted); font-style: italic; }
     </style>
 </head>
 <body>
@@ -78,14 +93,18 @@
                         <td colspan="8">
                             <details class="log-detail">
                                 <summary>Prikaži puni request / response</summary>
+                                <div class="log-detail-meta">
+                                    <span>ID zahtjeva: <code>{{ $log->request_id ?: '—' }}</code></span>
+                                    <span>Trajanje: <code>{{ $log->duration_ms }} ms</code></span>
+                                </div>
                                 <div class="log-detail-body">
                                     <div>
                                         <h4>Request</h4>
-                                        <pre>{{ $log->request_body ? json_encode($log->request_body, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : '(prazno tijelo)' }}</pre>
+                                        <pre class="json-pretty">{{ $log->request_body ? json_encode($log->request_body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : '(prazno tijelo)' }}</pre>
                                     </div>
                                     <div>
                                         <h4>Response</h4>
-                                        <pre>{{ $log->response_body ?: '(prazno tijelo)' }}</pre>
+                                        <pre class="json-pretty">{{ $log->response_body ?: '(prazno tijelo)' }}</pre>
                                     </div>
                                 </div>
                             </details>
@@ -100,5 +119,46 @@
 
     <div class="pager">{{ $logs->links() }}</div>
 </main>
+
+<script>
+    // JSON beautifier for the request/response panels: a body that parses
+    // as JSON is re-rendered pretty-printed and colorized; anything that
+    // isn't valid JSON (an SVG barcode, an empty body, a plain-text error)
+    // is left exactly as the server sent it. Values are HTML-escaped before
+    // being wrapped in spans, so this is safe even though the log content
+    // itself is untrusted (user emails, addresses, etc. can end up in it).
+    function syntaxHighlightJson(json) {
+        const escaped = json
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+
+        return escaped.replace(
+            /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g,
+            (match) => {
+                let cls = 'json-number';
+                if (/^"/.test(match)) {
+                    cls = /:$/.test(match) ? 'json-key' : 'json-string';
+                } else if (/true|false/.test(match)) {
+                    cls = 'json-boolean';
+                } else if (/null/.test(match)) {
+                    cls = 'json-null';
+                }
+                return '<span class="' + cls + '">' + match + '</span>';
+            },
+        );
+    }
+
+    document.querySelectorAll('pre.json-pretty').forEach((el) => {
+        const raw = el.textContent;
+
+        try {
+            const parsed = JSON.parse(raw);
+            el.innerHTML = syntaxHighlightJson(JSON.stringify(parsed, null, 2));
+        } catch {
+            // Not JSON - leave the original escaped text as-is.
+        }
+    });
+</script>
 </body>
 </html>

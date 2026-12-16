@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\RequestLog;
 use Closure;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -13,9 +14,14 @@ use Throwable;
 /**
  * Records every API request/response for the admin "Logovi" view (see
  * Ticketing's AdminController::logs(), which reads this core-owned table).
- * Applied to the "api" middleware group only (bootstrap/app.php) - the
- * admin/SPA page loads themselves aren't API traffic and aren't logged
- * here.
+ * Prepended (not appended) to the "api" middleware group (bootstrap/app.php)
+ * so it wraps the whole group, binding substitution and rate limiting
+ * included - appended, it used to sit INSIDE Laravel's own
+ * SubstituteBindings middleware, so a bad id in the URL (route model
+ * binding fails -> 404, thrown before any controller runs) or a 429 from
+ * the throttle middleware never reached this class at all and went
+ * completely unlogged. The admin/SPA page loads themselves aren't API
+ * traffic and aren't logged here.
  *
  * Logging failures must never break the actual request - wrapped so a
  * full `request_logs` table or DB hiccup degrades to a log line, not a 500
@@ -35,7 +41,18 @@ class LogApiRequests
         // from just the HTTP exchange, without needing the admin log.
         $requestId = $request->headers->get('X-Request-Id') ?: (string) Str::uuid();
 
-        $response = $next($request);
+        try {
+            $response = $next($request);
+        } catch (Throwable $e) {
+            // Something thrown by a middleware inside this group (most
+            // commonly: route model binding failing to find a record)
+            // before a controller ever ran. Render it exactly the way
+            // Laravel's own exception handler would, so the client gets a
+            // byte-for-byte identical response - the only difference is
+            // this middleware now gets a chance to log it too.
+            $response = $this->renderException($request, $e);
+        }
+
         $response->headers->set('X-Request-Id', $requestId);
 
         try {
@@ -45,6 +62,14 @@ class LogApiRequests
         }
 
         return $response;
+    }
+
+    private function renderException(Request $request, Throwable $e): Response
+    {
+        $handler = app(ExceptionHandler::class);
+        $handler->report($e);
+
+        return $handler->render($request, $e);
     }
 
     private function record(Request $request, Response $response, string $requestId, float $durationMs): void

@@ -33,8 +33,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // Every API request/response gets recorded for the admin "Logovi"
         // view - see LogApiRequests. Applied to the api group only, not
         // web, so SPA/admin page loads themselves aren't logged as if they
-        // were API calls.
-        $middleware->api(append: [LogApiRequests::class]);
+        // were API calls. Prepended (not appended): it has to wrap the
+        // WHOLE group - including route model binding substitution and
+        // rate limiting - or a request that never reaches a controller
+        // (e.g. a 404 from a bad id in the URL) would never get logged at
+        // all. See LogApiRequests's own docblock for the full story.
+        $middleware->api(prepend: [LogApiRequests::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Belt and braces: even with the above in place, Laravel's default

@@ -112,6 +112,24 @@ class RequestLoggingTest extends TestCase
         $response->assertOk()->assertSee('findme@example.com', false);
     }
 
+    public function test_a_404_from_a_failed_route_model_binding_is_still_logged(): void
+    {
+        // This throws ModelNotFoundException inside Laravel's own
+        // SubstituteBindings middleware, before any controller runs -
+        // LogApiRequests has to be prepended (not appended) to the "api"
+        // group to ever see this at all. Regression test for that ordering.
+        $response = $this->getJson('/api/tickets/no-such-code/barcode');
+
+        $response->assertNotFound();
+
+        $log = RequestLog::where('path', '/api/tickets/no-such-code/barcode')->latest('id')->first();
+
+        $this->assertNotNull($log);
+        $this->assertSame(404, $log->status_code);
+        $this->assertNotEmpty($response->headers->get('X-Request-Id'));
+        $this->assertSame($response->headers->get('X-Request-Id'), $log->request_id);
+    }
+
     public function test_the_response_body_is_stored_in_full_not_truncated(): void
     {
         // The event list response for a few seeded events comfortably
