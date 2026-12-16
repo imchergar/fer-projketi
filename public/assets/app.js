@@ -450,7 +450,8 @@
     // Payment pages (/placanje, /placanje/uspjeh, /placanje/otkazano) -
     // real pages the browser navigates to, not a modal. Payment itself is
     // simulated server-side, but still produces a signed transaction
-    // record (see README "Plaćanje"); the done page polls the order so the
+    // record (see README "Payment: a signed and verified transaction
+    // record"); the done page polls the order so the
     // asynchronous fiscalization status is visible updating live.
     // ---------------------------------------------------------------------
     async function renderPaymentCheckout(eventId, quantity) {

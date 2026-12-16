@@ -16,9 +16,10 @@ return [
         'backoff_seconds' => [5, 15, 30, 60, 120],
 
         // Hard ceiling on a single call to the external service. The mock
-        // occasionally responds "presporo" (too slow); this bounds how long
-        // we let a worker sit on one order before the queue kills the job
-        // and lets it retry.
+        // occasionally responds too slowly (one of the three required
+        // outcomes from the brief); this bounds how long we let a worker
+        // sit on one order before the queue kills the job and lets it
+        // retry.
         'request_timeout_seconds' => 8,
     ],
 

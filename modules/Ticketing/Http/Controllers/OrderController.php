@@ -176,9 +176,10 @@ class OrderController extends Controller
     ) {
         $data = $request->validated();
 
-        // Every order still belongs to a CRM User (core's "korisnik uvijek
-        // ostaje isti" holds for guests too) - found or created by email,
-        // with no usable password: a guest never gets a login session.
+        // Every order still belongs to a CRM User (the core's "the user
+        // always stays the same" principle from the brief holds for
+        // guests too) - found or created by email, with no usable
+        // password: a guest never gets a login session.
         $user = User::firstOrCreate(
             ['email' => $data['email']],
             [

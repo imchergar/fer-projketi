@@ -117,9 +117,9 @@ class AdminController extends Controller
     /**
      * Storno: releases the reserved tickets back to the event's pool and
      * marks the order cancelled. Does NOT retroactively alter a fiscal
-     * record that already succeeded - see README "Pretpostavke i namjerno
-     * otvorena pitanja" for why that needs a separate storno receipt
-     * instead, which this intentionally does not fabricate.
+     * record that already succeeded - see README "Assumptions and
+     * intentionally open questions" for why that needs a separate storno
+     * receipt instead, which this intentionally does not fabricate.
      */
     public function cancel(Order $order)
     {
@@ -148,7 +148,7 @@ class AdminController extends Controller
      * Manually re-trigger fiscalization. Safe to click on any order,
      * including an already-successful one: the job's own idempotency guard
      * (ReportOrderToFiscalizationJob::handle()) makes that a no-op rather
-     * than a duplicate fiscal report - the "blagajna" (the mock gateway +
+     * than a duplicate fiscal report - the register (the mock gateway +
      * job) genuinely supports a safe resend, this isn't just a button that
      * happens not to break anything.
      */
