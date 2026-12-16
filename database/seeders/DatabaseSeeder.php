@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\User;
+use App\Modules\ModuleManifest;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -24,10 +25,12 @@ class DatabaseSeeder extends Seeder
         User::factory(9)->create();
 
         // Module demo data is seeded without this class ever naming a
-        // module: config/modules.php lists which seeders to run, the same
-        // way it lists which service providers to boot.
-        foreach (config('modules.seeders', []) as $seeder) {
-            $this->call($seeder);
+        // module: each enabled module's own module.php says which seeder
+        // to run, discovered the same way its service provider is.
+        foreach (ModuleManifest::enabled() as $module) {
+            if ($module->seeder !== null) {
+                $this->call($module->seeder);
+            }
         }
     }
 }

@@ -11,8 +11,8 @@ use App\Modules\Contracts\ProfileEnricher;
  * Modules register themselves here from their own service provider's
  * boot() method. The core only ever talks to this registry and the
  * ProfileEnricher contract - it never references a concrete module class.
- * This is what lets a module be added or removed by editing config/modules.php
- * alone, with zero changes inside app/.
+ * This is what lets a module be added or removed by dropping (or deleting)
+ * its modules/<Name>/module.php, with zero changes inside app/.
  */
 class ProfileEnricherRegistry
 {

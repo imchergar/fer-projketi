@@ -18,8 +18,9 @@ use Modules\Ticketing\Services\Payment\SimulatedPaymentGateway;
  * Entry point of the Ticketing module. Everything the module needs to
  * plug itself into the running app happens here: its config, migrations,
  * routes, container bindings, and its one hook into the core (the profile
- * enricher). Nothing outside modules/Ticketing knows this class exists
- * except config/modules.php.
+ * enricher). Nothing outside modules/Ticketing knows this class exists -
+ * it's named only in this module's own module.php, discovered generically
+ * by App\Modules\ModuleManifest.
  */
 class TicketingServiceProvider extends ServiceProvider
 {

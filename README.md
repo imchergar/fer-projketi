@@ -64,7 +64,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-73 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+83 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
 pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
 **fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
 WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
@@ -96,11 +96,35 @@ Ovo je bio glavni uvjet zadatka, pa evo konkretno gdje se to vidi u kodu:
    registrira `modules/Ticketing/TicketingServiceProvider::boot()` sam za
    sebe (`Route::middleware('api')->prefix('api')->group(...)`).
 
-2. **Uključivanje/isključivanje modula** je jedan red u `config/modules.php`,
-   kontroliran s `TICKETING_MODULE_ENABLED` env varijablom.
-   `App\Providers\ModuleServiceProvider` (jezgra) samo čita tu listu i
-   registrira što god je u njoj - ne zna i ne smije znati da "Ticketing"
-   postoji. Provjereno uživo:
+2. **Otkrivanje modula je potpuno automatsko, bez ijednog retka za
+   uređivanje bilo gdje u jezgri.** Svaki modul nosi vlastiti
+   `modules/<Ime>/module.php` koji kaže svoje ime, svoj ServiceProvider,
+   (opcionalno) svoj seeder i je li uključen - npr.
+   `modules/Ticketing/module.php` ima `'enabled' => env('TICKETING_MODULE_ENABLED', true)`.
+   `App\Modules\ModuleManifest` (jezgra) samo skenira `modules/*` direktorij
+   tražeći taj file - nigdje u `app/` ne postoji string "Ticketing" ni
+   `use Modules\Ticketing\...`. `App\Providers\ModuleServiceProvider` i
+   `database/seeders/DatabaseSeeder` zovu `ModuleManifest::enabled()` i
+   registriraju/sjeku što god pronađu. Dodavanje drugog, trećeg, N-tog
+   modula (npr. Booking) znači: novi folder `modules/Booking` s vlastitim
+   `ServiceProvider`-om i `module.php` - gotovo, bez ijedne izmjene u
+   `app/` ili bilo kojem dijeljenom config fileu. Ovo je i mehanički
+   dokazano u `tests/Feature/ModuleDiscoveryTest.php` (lažni moduli se
+   otkrivaju iz privremenog direktorija, uključeni/isključeni se
+   razdvajaju, folder bez `module.php` se tiho ignorira). Provjereno i
+   uživo tijekom razvoja: ubačen je privremeni `modules/DemoBooking` s
+   vlastitom rutom, odmah se pojavio u `route:list`, bez ijedne izmjene
+   izvan tog foldera - obrisan nakon provjere.
+
+   Prije je ovo bio jedan red u `config/modules.php` koji se morao ručno
+   dodati za svaki modul (`use Modules\Ticketing\...` uvoz u jezgrinom
+   config fileu) - radilo je za jedan modul, ali "koliko god modula želiš"
+   je tražilo dirati taj dijeljeni file svaki put. Otkrivanje po
+   konvenciji to uklanja u potpunosti.
+
+   Uključivanje/isključivanje i dalje radi isto kroz env varijablu, samo
+   što je sad odluka u modulovom vlastitom `module.php`, ne u jezgrinom
+   config fileu. Provjereno uživo:
 
    ```bash
    docker compose run --rm -e TICKETING_MODULE_ENABLED=false app \
@@ -130,8 +154,9 @@ Ovo je bio glavni uvjet zadatka, pa evo konkretno gdje se to vidi u kodu:
    `ticketing_*` tablicama.
 
 Dodavanje sljedećeg modula (npr. Booking) znači: novi folder
-`modules/Booking`, vlastiti `ServiceProvider`, jedan red u
-`config/modules.php`. Nula izmjena u `app/`.
+`modules/Booking`, vlastiti `ServiceProvider`, vlastiti `module.php`.
+Nula izmjena u `app/`, i nula izmjena u bilo kojem dijeljenom config
+fileu - `ModuleManifest` ga pronađe sam (vidi sekciju 2 gore).
 
 ## Prodaja ulaznica: zašto se ne može prodati više nego što ih ima
 

@@ -2,17 +2,17 @@
 
 namespace App\Providers;
 
+use App\Modules\ModuleManifest;
 use App\Modules\ProfileEnricherRegistry;
 use Illuminate\Support\ServiceProvider;
 
 /**
- * Bootstraps optional modules listed in config/modules.php.
+ * Bootstraps every enabled module found under modules/ (see ModuleManifest).
  *
  * This class is the only "bridge" the core exposes to the outside world.
- * It never names a module directly - it just reads a config array and
- * registers whatever provider classes are listed there. Enabling a new
- * module (or disabling the Ticketing one) is a config/env change only;
- * nothing in app/ needs to be touched.
+ * It never names a module directly - it discovers whatever modules/*
+ * directories ship a module.php and registers the provider each one
+ * names. Dropping in a 2nd, 3rd, or Nth module never touches this file.
  */
 class ModuleServiceProvider extends ServiceProvider
 {
@@ -20,8 +20,8 @@ class ModuleServiceProvider extends ServiceProvider
     {
         $this->app->singleton(ProfileEnricherRegistry::class);
 
-        foreach (config('modules.providers', []) as $provider) {
-            $this->app->register($provider);
+        foreach (ModuleManifest::enabled() as $module) {
+            $this->app->register($module->provider);
         }
     }
 }
