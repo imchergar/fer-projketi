@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Ticketing;
 
+use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
@@ -10,11 +11,12 @@ use Modules\Ticketing\Mail\TicketsPurchased;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Models\Order;
 use Modules\Ticketing\Services\TicketPurchaseService;
+use Tests\Concerns\CreatesAdminUsers;
 use Tests\TestCase;
 
 class TicketScanningTest extends TestCase
 {
-    use RefreshDatabase;
+    use CreatesAdminUsers, RefreshDatabase;
 
     private function buyTicket(): Order
     {
@@ -90,7 +92,7 @@ class TicketScanningTest extends TestCase
         $order = $this->buyTicket();
         $ticket = $order->tickets->first();
 
-        $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $this->withServerVariables($this->basicAuthAs(UserRole::Operator))
             ->postJson("/api/tickets/{$ticket->code}/scan")
             ->assertOk()
             ->assertJsonPath('status', 'scanned');
@@ -100,7 +102,7 @@ class TicketScanningTest extends TestCase
         // Second scan of the same ticket must not silently succeed again -
         // this is the actual anti-fraud guarantee ("single use" only means
         // something if a second attempt is rejected).
-        $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $this->withServerVariables($this->basicAuthAs(UserRole::Operator))
             ->postJson("/api/tickets/{$ticket->code}/scan")
             ->assertStatus(409)
             ->assertJsonPath('status', 'already_scanned');
@@ -108,8 +110,23 @@ class TicketScanningTest extends TestCase
 
     public function test_scanning_an_unknown_code_404s(): void
     {
-        $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $this->withServerVariables($this->basicAuthAs(UserRole::Operator))
             ->postJson('/api/tickets/DOES-NOT-EXIST/scan')
             ->assertNotFound();
+    }
+
+    public function test_a_support_user_can_authenticate_but_cannot_scan(): void
+    {
+        // Support can look at the admin dashboard/logs but checking people
+        // in at the door is an Operator-level action - see
+        // modules/Ticketing/routes/api.php.
+        $order = $this->buyTicket();
+        $ticket = $order->tickets->first();
+
+        $this->withServerVariables($this->basicAuthAs(UserRole::Support))
+            ->postJson("/api/tickets/{$ticket->code}/scan")
+            ->assertForbidden();
+
+        $this->assertNull($ticket->fresh()->scanned_at);
     }
 }

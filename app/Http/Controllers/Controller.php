@@ -32,6 +32,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'id', type: 'integer', example: 1),
         new OA\Property(property: 'name', type: 'string', example: 'Ana Anić'),
         new OA\Property(property: 'email', type: 'string', format: 'email', example: 'ana@example.com'),
+        new OA\Property(property: 'role', type: 'string', enum: ['user', 'support', 'operator', 'master'], description: 'Plain CRM customers are "user" (the default) and have no access to any operator surface. See App\\Enums\\UserRole.'),
         new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
         new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),
     ],

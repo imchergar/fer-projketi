@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Enums\UserRole;
 use App\Models\RequestLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Ticketing\Models\Event;
+use Tests\Concerns\CreatesAdminUsers;
 use Tests\TestCase;
 
 /**
@@ -15,7 +17,7 @@ use Tests\TestCase;
  */
 class RequestLoggingTest extends TestCase
 {
-    use RefreshDatabase;
+    use CreatesAdminUsers, RefreshDatabase;
 
     public function test_an_api_request_is_recorded(): void
     {
@@ -60,7 +62,7 @@ class RequestLoggingTest extends TestCase
         $this->getJson('/api/events'); // 200, should not appear when filtered
         $this->postJson('/api/login', ['email' => 'x', 'password' => 'y']); // 422
 
-        $response = $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $response = $this->withServerVariables($this->basicAuthAs(UserRole::Support))
             ->get('/admin/ticketing/logs?errors_only=1');
 
         $response->assertOk()->assertSee('/api/login', false)->assertDontSee('/api/events', false);
@@ -93,11 +95,11 @@ class RequestLoggingTest extends TestCase
         $response = $this->getJson('/api/events');
         $requestId = $response->headers->get('X-Request-Id');
 
-        $found = $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $found = $this->withServerVariables($this->basicAuthAs(UserRole::Support))
             ->get('/admin/ticketing/logs?q='.$requestId);
         $found->assertOk()->assertSee($requestId, false);
 
-        $notFound = $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $notFound = $this->withServerVariables($this->basicAuthAs(UserRole::Support))
             ->get('/admin/ticketing/logs?q=no-such-id-exists');
         $notFound->assertOk()->assertDontSee($requestId, false);
     }
@@ -106,7 +108,7 @@ class RequestLoggingTest extends TestCase
     {
         $this->postJson('/api/login', ['email' => 'findme@example.com', 'password' => 'wrong']);
 
-        $response = $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $response = $this->withServerVariables($this->basicAuthAs(UserRole::Support))
             ->get('/admin/ticketing/logs?q=findme@example.com');
 
         $response->assertOk()->assertSee('findme@example.com', false);

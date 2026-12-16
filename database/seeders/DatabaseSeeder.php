@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Enums\UserRole;
 use App\Models\User;
 use App\Modules\ModuleManifest;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
@@ -20,6 +21,20 @@ class DatabaseSeeder extends Seeder
             'name' => 'Demo User',
             'email' => 'demo@example.com',
             'password' => bcrypt('password'),
+        ]);
+
+        // The admin/Swagger surfaces used to check one shared static
+        // credential (admin/admin); they now check a real CRM user's own
+        // email/password plus a role (see EnsureBasicAdminAuth,
+        // App\Enums\UserRole). This is that account for local testing -
+        // master outranks every other role, so it can also open the
+        // Support/Operator-gated surfaces and create further operator
+        // accounts via POST /api/users.
+        User::factory()->create([
+            'name' => 'Master Admin',
+            'email' => 'master@example.com',
+            'password' => bcrypt('password'),
+            'role' => UserRole::Master,
         ]);
 
         User::factory(9)->create();

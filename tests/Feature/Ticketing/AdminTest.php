@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Ticketing;
 
+use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -13,17 +14,20 @@ use Modules\Ticketing\Models\Order;
 use Modules\Ticketing\Services\Fiscalization\FiscalizationClientInterface;
 use Modules\Ticketing\Services\Fiscalization\FiscalizationResult;
 use Modules\Ticketing\Services\TicketPurchaseService;
+use Tests\Concerns\CreatesAdminUsers;
 use Tests\TestCase;
 
 /**
  * The admin dashboard is operator-only and deliberately not part of the
- * Sanctum-authenticated customer API - it's gated by a separate HTTP Basic
- * Auth credential (admin/admin by default, see
- * App\Http\Middleware\EnsureBasicAdminAuth and config/admin.php).
+ * Sanctum-authenticated customer API - it's gated by HTTP Basic Auth
+ * checked against a real CRM user's email/password and role (see
+ * App\Http\Middleware\EnsureBasicAdminAuth, App\Enums\UserRole). Viewing
+ * needs "support" or above; acting on an order needs "operator" or above
+ * (App\Http\Middleware\EnsureMinimumRole, via modules/Ticketing/routes/admin.php).
  */
 class AdminTest extends TestCase
 {
-    use RefreshDatabase;
+    use CreatesAdminUsers, RefreshDatabase;
 
     public function test_admin_dashboard_requires_basic_auth(): void
     {
@@ -32,23 +36,48 @@ class AdminTest extends TestCase
 
     public function test_admin_dashboard_rejects_wrong_credentials(): void
     {
+        $user = User::factory()->create(['role' => UserRole::Support, 'password' => bcrypt('password')]);
+
         $this->get('/admin/ticketing', [
-            'PHP_AUTH_USER' => 'admin',
+            'PHP_AUTH_USER' => $user->email,
             'PHP_AUTH_PW' => 'wrong-password',
         ])->assertUnauthorized();
     }
 
-    public function test_admin_dashboard_accepts_the_configured_credentials(): void
+    public function test_admin_dashboard_rejects_a_plain_customer_even_with_the_right_password(): void
     {
-        $this->withServerVariables([
-            'PHP_AUTH_USER' => 'admin',
-            'PHP_AUTH_PW' => 'admin',
-        ])->get('/admin/ticketing')->assertOk();
+        $this->withServerVariables($this->basicAuthAs(UserRole::User))
+            ->get('/admin/ticketing')
+            ->assertUnauthorized();
+    }
+
+    public function test_admin_dashboard_accepts_a_support_user(): void
+    {
+        $this->withServerVariables($this->basicAuthAs(UserRole::Support))
+            ->get('/admin/ticketing')
+            ->assertOk();
     }
 
     public function test_admin_orders_list_also_requires_basic_auth(): void
     {
         $this->get('/admin/ticketing/orders')->assertUnauthorized();
+    }
+
+    public function test_a_support_user_can_view_orders_but_not_cancel_one(): void
+    {
+        Queue::fake();
+        $event = Event::factory()->create(['capacity' => 10, 'tickets_sold' => 0]);
+        $order = app(TicketPurchaseService::class)->purchase(User::factory()->create(), $event, 3);
+
+        $this->withServerVariables($this->basicAuthAs(UserRole::Support))
+            ->get('/admin/ticketing/orders')
+            ->assertOk();
+
+        $this->withServerVariables($this->basicAuthAs(UserRole::Support))
+            ->post("/admin/ticketing/orders/{$order->id}/cancel")
+            ->assertForbidden();
+
+        $this->assertSame(3, $event->fresh()->tickets_sold);
     }
 
     public function test_cancelling_an_order_releases_its_tickets_back_to_the_event(): void
@@ -59,7 +88,7 @@ class AdminTest extends TestCase
         $order = app(TicketPurchaseService::class)->purchase($user, $event, 3);
         $this->assertSame(3, $event->fresh()->tickets_sold);
 
-        $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $this->withServerVariables($this->basicAuthAs(UserRole::Operator))
             ->post("/admin/ticketing/orders/{$order->id}/cancel")
             ->assertRedirect();
 
@@ -74,7 +103,7 @@ class AdminTest extends TestCase
         $user = User::factory()->create();
         $order = app(TicketPurchaseService::class)->purchase($user, $event, 1);
 
-        $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+        $this->withServerVariables($this->basicAuthAs(UserRole::Operator))
             ->post("/admin/ticketing/orders/{$order->id}/resend-fiscalization")
             ->assertRedirect();
 

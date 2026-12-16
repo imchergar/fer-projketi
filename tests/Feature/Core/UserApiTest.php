@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Core;
 
+use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -18,9 +19,17 @@ class UserApiTest extends TestCase
         return $actor;
     }
 
+    private function authenticatedAsMaster(): User
+    {
+        $actor = User::factory()->master()->create();
+        $this->actingAs($actor, 'sanctum');
+
+        return $actor;
+    }
+
     public function test_it_creates_a_user(): void
     {
-        $this->authenticated();
+        $this->authenticatedAsMaster();
 
         $response = $this->postJson('/api/users', [
             'name' => 'Ana Anić',
@@ -28,13 +37,40 @@ class UserApiTest extends TestCase
             'password' => 'password123',
         ]);
 
-        $response->assertCreated()->assertJsonPath('data.email', 'ana@example.com');
+        $response->assertCreated()
+            ->assertJsonPath('data.email', 'ana@example.com')
+            ->assertJsonPath('data.role', 'user');
         $this->assertDatabaseHas('users', ['email' => 'ana@example.com']);
+    }
+
+    public function test_creating_a_user_requires_the_master_role(): void
+    {
+        $this->authenticated(); // plain "user" role
+
+        $this->postJson('/api/users', [
+            'name' => 'Ana Anić',
+            'email' => 'ana@example.com',
+            'password' => 'password123',
+        ])->assertForbidden();
+
+        $this->assertDatabaseMissing('users', ['email' => 'ana@example.com']);
+    }
+
+    public function test_a_master_can_set_a_role_on_the_new_user(): void
+    {
+        $this->authenticatedAsMaster();
+
+        $this->postJson('/api/users', [
+            'name' => 'Nova Operaterka',
+            'email' => 'operater@example.com',
+            'password' => 'password123',
+            'role' => 'operator',
+        ])->assertCreated()->assertJsonPath('data.role', 'operator');
     }
 
     public function test_it_rejects_duplicate_email(): void
     {
-        $this->authenticated();
+        $this->authenticatedAsMaster();
         User::factory()->create(['email' => 'taken@example.com']);
 
         $this->postJson('/api/users', [
@@ -42,6 +78,40 @@ class UserApiTest extends TestCase
             'email' => 'taken@example.com',
             'password' => 'password123',
         ])->assertUnprocessable();
+    }
+
+    public function test_only_a_master_can_change_an_existing_users_role(): void
+    {
+        $this->authenticated(); // plain "user" role
+        $target = User::factory()->create();
+
+        $this->putJson("/api/users/{$target->id}", ['role' => 'master'])
+            ->assertForbidden();
+
+        $this->assertSame(UserRole::User, $target->fresh()->role);
+    }
+
+    public function test_a_master_can_change_an_existing_users_role(): void
+    {
+        $this->authenticatedAsMaster();
+        $target = User::factory()->create();
+
+        $this->putJson("/api/users/{$target->id}", ['role' => 'support'])
+            ->assertOk()
+            ->assertJsonPath('data.role', 'support');
+    }
+
+    public function test_self_registration_can_never_set_a_role(): void
+    {
+        $response = $this->postJson('/api/register', [
+            'name' => 'Pokušaj Prevare',
+            'email' => 'attacker@example.com',
+            'password' => 'password123',
+            'role' => 'master',
+        ]);
+
+        $response->assertCreated();
+        $this->assertSame(UserRole::User, User::where('email', 'attacker@example.com')->first()->role);
     }
 
     public function test_it_updates_a_user(): void

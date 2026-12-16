@@ -33,5 +33,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
 // Door check-in - an operator action, not a customer one, so it's gated
 // the same way as the rest of the admin surface (HTTP Basic Auth) rather
-// than Sanctum.
-Route::middleware('admin.basic')->post('tickets/{ticket:code}/scan', [TicketController::class, 'scan']);
+// than Sanctum, and needs the same "role:operator" minimum as acting on an
+// order - a Support account can look at things, not check people in.
+Route::middleware(['admin.basic', 'role:operator'])->post('tickets/{ticket:code}/scan', [TicketController::class, 'scan']);

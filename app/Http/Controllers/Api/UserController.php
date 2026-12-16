@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreUserRequest;
 use App\Http\Requests\UpdateUserRequest;
@@ -47,18 +48,21 @@ class UserController extends Controller
         path: '/users',
         tags: ['Korisnici'],
         security: [['sanctum' => []]],
+        description: 'Master-only (vidi App\\Enums\\UserRole) - različito od POST /register, koje je javna samoregistracija i nikad ne prima/postavlja ulogu. name/email/password su jedino obavezno; role je opcionalan i default-a na "user" ako se izostavi.',
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['name', 'email', 'password'],
             properties: [
                 new OA\Property(property: 'name', type: 'string', example: 'Ana Anić'),
                 new OA\Property(property: 'email', type: 'string', format: 'email'),
                 new OA\Property(property: 'password', type: 'string', format: 'password'),
+                new OA\Property(property: 'role', type: 'string', enum: ['user', 'support', 'operator', 'master'], default: 'user'),
             ],
         )),
         responses: [
             new OA\Response(response: 201, description: 'Korisnik kreiran', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/User')],
             )),
+            new OA\Response(response: 403, description: 'Prijavljeni korisnik nije master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 422, description: 'Validacijska greška (npr. email već zauzet, lozinka preslaba)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
@@ -67,6 +71,7 @@ class UserController extends Controller
         $user = User::create([
             ...$request->safe()->only(['name', 'email']),
             'password' => Hash::make($request->validated('password')),
+            'role' => $request->validated('role') ?? UserRole::User,
         ]);
 
         return (new UserResource($user))
@@ -116,24 +121,34 @@ class UserController extends Controller
         security: [['sanctum' => []]],
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         requestBody: new OA\RequestBody(content: new OA\JsonContent(
-            description: 'Sva polja opcionalna - šalje se samo ono što se mijenja.',
+            description: 'Sva polja opcionalna - šalje se samo ono što se mijenja. Promjena "role" je Master-only bez obzira tko je vlasnik računa koji se uređuje.',
             properties: [
                 new OA\Property(property: 'name', type: 'string'),
                 new OA\Property(property: 'email', type: 'string', format: 'email'),
                 new OA\Property(property: 'password', type: 'string', format: 'password', description: 'Ostavi prazno/izostavi da lozinka ostane nepromijenjena'),
+                new OA\Property(property: 'role', type: 'string', enum: ['user', 'support', 'operator', 'master']),
             ],
         )),
         responses: [
             new OA\Response(response: 200, description: 'Korisnik ažuriran', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/User')],
             )),
+            new OA\Response(response: 403, description: 'Pokušaj promjene "role" od strane korisnika koji nije master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 404, description: 'Nepostojeći korisnik', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 422, description: 'Validacijska greška', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function update(UpdateUserRequest $request, User $user)
     {
+        if ($request->has('role') && ! $request->user()->hasRole(UserRole::Master)) {
+            return response()->json(['message' => 'Samo master korisnici mogu mijenjati ulogu.'], 403);
+        }
+
         $data = $request->safe()->only(['name', 'email']);
+
+        if ($request->has('role')) {
+            $data['role'] = $request->validated('role') ?? UserRole::User;
+        }
 
         if ($password = $request->validated('password')) {
             $data['password'] = Hash::make($password);

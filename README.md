@@ -21,12 +21,12 @@ docker compose exec app php artisan db:seed
   ručno isprobavanje onoga što API radi.
 - API: `http://localhost:8000/api`
 - API dokumentacija (Swagger/OpenAPI): `http://localhost:8000/api/documentation`
-  - Basic Auth: `admin` / `admin` (konfigurabilno, `ADMIN_BASIC_USER` /
-    `ADMIN_BASIC_PASSWORD`) - vidi "Admin panel i API docs" ispod.
+  - Basic Auth protiv **pravog CRM korisnika**: `master@example.com` /
+    `password` (seeded) - vidi "Uloge i admin panel" ispod.
 - Admin panel (Ticketing modul): `http://localhost:8000/admin/ticketing` -
-  isti admin/admin. Tri taba: Pregled (metrike), Narudžbe (storno/resend
+  iste credentials. Tri taba: Pregled (metrike), Narudžbe (storno/resend
   fiskalizacije), Logovi (svaki API zahtjev/odgovor, greške crveno).
-- Demo korisnik: `demo@example.com` / `password`
+- Demo korisnik (obična uloga, bez admin pristupa): `demo@example.com` / `password`
 - `docker compose up` diže: `app` (migrira pa servira na :8000), `queue-worker`
   (procesira fiskalizaciju), `mysql`, `redis`. MySQL/Redis portovi prema hostu
   su namjerno na `3307`/`6380` (konfigurabilno preko `FORWARD_DB_PORT` /
@@ -64,7 +64,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-89 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+102 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
 pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
 **fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
 WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
@@ -428,14 +428,52 @@ Dva nalaza vrijedna spomena:
    potvrdu za prvu. `POST /events/{id}/purchase` trenutno nema takav
    mehanizam - vidi "Što bih napravio dalje".
 
+## Uloge (roles)
+
+Svaki CRM korisnik (`users.role`, `App\Enums\UserRole`) ima jednu od
+četiri uloge, rangirane nisko-prema-visoko - viša uloga automatski smije
+sve što smije i niža (`UserRole::atLeast()`, nikad se ne uspoređuje `===`
+izravno):
+
+| Uloga | Smije |
+|---|---|
+| `user` (default) | Ništa posebno - obična CRM mušterija, koristi samo vlastiti račun preko API-ja. |
+| `support` | + Otvoriti operaterske površine: Swagger docs i admin panel (Pregled, Narudžbe-pregled, Logovi) - samo gledanje. |
+| `operator` | + Raditi nešto na tim površinama: stornirati narudžbu, ponovno poslati fiskalizaciju, skenirati ulaznicu na vratima. |
+| `master` | + Kreirati nove korisnike (`POST /api/users`) i mijenjati tuđu ulogu. |
+
+Dvije operaterske površine (Swagger, admin panel) zaštićene su HTTP Basic
+Authom koji se **ne provjerava protiv dijeljene lozinke**, nego protiv
+pravog CRM korisnika - email kao username, pravi hash lozinke
+(`App\Http\Middleware\EnsureBasicAdminAuth`), uz minimalno `support`.
+Razriješeni korisnik se veže na `$request` (`setUserResolver()`), pa dalje
+iza toga radi isti generički `App\Http\Middleware\EnsureMinimumRole`
+(`->middleware('role:operator')`) koji se koristi i na `auth:sanctum`
+rutama poput `POST /api/users` - middleware ne zna niti ga zanima kako je
+`$request->user()` popunjen, samo da li ta uloga doseže minimum.
+
+Javna samoregistracija (`POST /api/register`) **nikad** ne čita `role` iz
+requesta - rezultat je uvijek obična `user` uloga, bez obzira što netko
+pošalje u tijelu zahtjeva (testirano:
+`UserApiTest::test_self_registration_can_never_set_a_role`). `role` polje
+je prisutno i opcionalno na `POST /api/users` i `PUT /api/users/{user}`
+(samo master smije njime rukovati) - name/email/password ostaju jedino
+obavezno, isto kao i prije; `role` samo dodaje mogućnost da ga master
+odmah postavi, s razumnim defaultom (`user`) kad se izostavi.
+
+Seedani računi za ručno testiranje: `master@example.com` / `password`
+(uloga `master`, otvara sve) i `demo@example.com` / `password` (obična
+`user` uloga - namjerno ne može proći kroz admin Basic Auth, vidi
+`AdminTest::test_admin_dashboard_rejects_a_plain_customer_even_with_the_right_password`).
+
 ## Admin panel i API docs
 
-Dvije operaterske površine, obje iza istog HTTP Basic Auth-a
-(`admin`/`admin`, konfigurabilno preko `ADMIN_BASIC_USER` /
-`ADMIN_BASIC_PASSWORD`), namjerno **neovisne o Sanctumu** -
-`App\Http\Middleware\EnsureBasicAdminAuth`. Operater nije CRM kupac; nema
-smisla modelirati dijeljenu operatersku lozinku kao redak u tablici
-korisnika.
+Dvije operaterske površine, obje iza istog HTTP Basic Auth-a provjerenog
+protiv pravog CRM korisnika (vidi "Uloge" iznad), namjerno **neovisne o
+Sanctumu** - `App\Http\Middleware\EnsureBasicAdminAuth`. Operater i dalje
+nije (nužno) CRM kupac u poslovnom smislu, ali je sad barem stvarna,
+imenovana osoba s vlastitim računom - svaka admin akcija je pripisiva
+konkretnom korisniku, ne "tko god je znao dijeljenu lozinku".
 
 - **`/api/documentation`** - Swagger UI generiran iz `#[OA\...]` atributa
   na kontrolerima (`darkaonline/l5-swagger`). Raw spec (`/docs`) je
@@ -448,7 +486,8 @@ korisnika.
     fiskalizacije (uspješno/u obradi/neuspjelo) po događaju i ukupno -
     "koliko je poremećaja bilo" u jednom pogledu.
   - **Narudžbe** - sve narudžbe (filtrirano po događaju/statusu
-    fiskalizacije), s dvije akcije:
+    fiskalizacije), s dvije akcije. Oba gumba traže `operator` ili više -
+    `support` vidi popis, ne može kliknuti (403):
     - **Storniraj** - vraća ulaznice u ponudu
       (`AdminController::cancel()`); ako je narudžba već uspješno
       fiskalizirana, prikazuje upozorenje umjesto da se pretvara da je
@@ -512,6 +551,24 @@ renderirani mail (naslov, barkod, kod ulaznice) završi u
 `storage/logs/laravel.log`, dovoljno da se cijeli tok vidi i provjeri
 lokalno bez pravog mail servera.
 
+**Provajder emaila je isto modularan, bez da `TicketsPurchased` (ili bilo
+što drugo u modulu) zna koji se koristi.** Laravel sam po sebi već radi
+ovo kroz svoj mailer-manager (`config/mail.php`) - `Mail::to(...)->queue(...)`
+poziv u `TicketPurchaseService::purchase()` ne zna niti ga zanima je li
+`MAIL_MAILER` trenutno `log`, `smtp` ili `ses`; to je isti princip kao
+`PaymentGatewayFactory` gore (jedna config/env vrijednost bira
+implementaciju, pozivni kod ovisi samo o apstrakciji). Zato "da nema
+ograničenja": za pravi SMTP relay (Mailtrap, Gmail, vlastiti server)
+postavi `MAIL_MAILER=smtp` + `MAIL_HOST`/`MAIL_PORT`/`MAIL_USERNAME`/
+`MAIL_PASSWORD`; za AWS SES postavi `MAIL_MAILER=ses` +
+`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_DEFAULT_REGION`
+(`config/services.php` već ima `ses` blok, `aws/aws-sdk-php` je dodan kao
+ovisnost upravo da SES driver stvarno proradi, ne samo da postoji u
+configu) - nijedna druga datoteka se ne dira. Provjereno uživo: s lažnim
+AWS ključevima i `MAIL_MAILER=ses`/`smtp` mailer se ispravno gradi kao
+`Illuminate\Mail\Transport\SesTransport` / `Symfony\...\EsmtpTransport`
+umjesto zadanog `LogTransport`-a.
+
 Broj ulaznice (`Modules\Ticketing\Services\TicketCodeGenerator`) je
 `{DOGAĐAJ}-{GODINA}-{NASUMIČNI KOD}`, npr. `STANDUPC-2026-7K9XQPM2` -
 naziv događaja transliteriran i skraćen, godina iz datuma događaja, a
@@ -528,7 +585,7 @@ pravi ispisani barkod na papirnatoj karti, ne otkriva ništa što inače ne
 bi pisalo na njoj. Provjera na ulazu:
 
 ```
-POST /api/tickets/{code}/scan   (admin.basic - operater, ne kupac)
+POST /api/tickets/{code}/scan   (admin.basic + role:operator - operater, ne kupac)
 ```
 
 Prvi scan vrati `200 {"status":"scanned", ...}` i postavi `scanned_at`;

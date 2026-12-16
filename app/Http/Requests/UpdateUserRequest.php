@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\UserRole;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -14,6 +15,10 @@ class UpdateUserRequest extends FormRequest
     }
 
     /**
+     * 'role' is validated here like any other field, but UserController::update()
+     * is what actually decides whether the caller is allowed to change it -
+     * only a Master may, regardless of who owns the account being edited.
+     *
      * @return array<string, mixed>
      */
     public function rules(): array
@@ -27,6 +32,7 @@ class UpdateUserRequest extends FormRequest
                 Rule::unique('users', 'email')->ignore($user),
             ],
             'password' => ['sometimes', 'nullable', Password::defaults()],
+            'role' => ['sometimes', 'nullable', Rule::enum(UserRole::class)],
         ];
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Enums\UserRole;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -18,12 +19,19 @@ class User extends Authenticatable
     /**
      * The attributes that are mass assignable.
      *
+     * 'role' is here deliberately - it has to be settable by a Master
+     * creating/editing another user (see UserController::store/update).
+     * The public self-registration endpoint (AuthController::register)
+     * never reads a 'role' key from its request at all, so a plain
+     * sign-up can never set this regardless of mass assignment rules.
+     *
      * @var list<string>
      */
     protected $fillable = [
         'name',
         'email',
         'password',
+        'role',
     ];
 
     /**
@@ -37,6 +45,21 @@ class User extends Authenticatable
     ];
 
     /**
+     * The migration gives the `role` column a DB-level default too, but
+     * that alone isn't enough: Eloquent doesn't re-fetch a row after
+     * INSERT, so a freshly `create()`-d instance that didn't pass 'role'
+     * explicitly would have a null in-memory attribute despite the row
+     * being correctly 'user' in the database - exactly the gap that broke
+     * $request->user()->hasRole() right after User::factory()->create()
+     * in tests. This model-level default keeps the two in sync.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'role' => 'user',
+    ];
+
+    /**
      * Get the attributes that should be cast.
      *
      * @return array<string, string>
@@ -46,7 +69,13 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'role' => UserRole::class,
         ];
+    }
+
+    public function hasRole(UserRole $minimum): bool
+    {
+        return $this->role->atLeast($minimum);
     }
 
     /**

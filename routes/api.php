@@ -17,5 +17,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
 
-    Route::apiResource('users', UserController::class);
+    // Creating a new CRM user (as opposed to someone self-registering via
+    // POST /register) is a Master-only action - see UserController::store()
+    // and App\Enums\UserRole. Pulled out of apiResource() so only this one
+    // action gets the extra role check; viewing/editing/removing stay
+    // available to any authenticated user, same as before.
+    Route::apiResource('users', UserController::class)->except(['store']);
+    Route::post('/users', [UserController::class, 'store'])
+        ->middleware('role:master')
+        ->name('users.store');
 });
