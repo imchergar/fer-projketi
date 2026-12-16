@@ -18,7 +18,15 @@ class Ticket extends Model
         'event_id',
         'user_id',
         'code',
+        'scanned_at',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'scanned_at' => 'datetime',
+        ];
+    }
 
     public function order(): BelongsTo
     {
@@ -33,5 +41,10 @@ class Ticket extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function isScanned(): bool
+    {
+        return $this->scanned_at !== null;
     }
 }

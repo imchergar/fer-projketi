@@ -3,22 +3,26 @@
 use Illuminate\Support\Facades\Route;
 use Modules\Ticketing\Http\Controllers\EventController;
 use Modules\Ticketing\Http\Controllers\OrderController;
+use Modules\Ticketing\Http\Controllers\TicketController;
 
 // Registered under the "api" middleware group + "/api" prefix by
 // TicketingServiceProvider::boot(), mirroring how routes/api.php is wired
 // for the core. Lives entirely inside the module - the core never
 // references these routes.
 
-// Browsing events, buying as a guest, and viewing a single order (by its
-// owner or a correct guest_token - checked inside OrderController::show)
-// are all public. This is a module-level choice, not a change to the
-// core's "API requires login" rule: the core itself (routes/api.php) is
-// untouched and every core endpoint still requires auth:sanctum. Managing
-// events and the "my orders" list still require login.
+// Browsing events, buying as a guest, viewing a single order (by its
+// owner or a correct guest_token - checked inside OrderController::show),
+// and a ticket's barcode image are all public. This is a module-level
+// choice, not a change to the core's "API requires login" rule: the core
+// itself (routes/api.php) is untouched and every core endpoint still
+// requires auth:sanctum. Managing events, the "my orders" list, and
+// scanning a ticket at the door still require login (the last one as an
+// operator, via admin.basic - see below).
 Route::get('events', [EventController::class, 'index']);
 Route::get('events/{event}', [EventController::class, 'show']);
 Route::post('events/{event}/purchase-guest', [OrderController::class, 'purchaseAsGuest']);
 Route::get('orders/{order}', [OrderController::class, 'show']);
+Route::get('tickets/{ticket:code}/barcode', [TicketController::class, 'barcode']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('events', [EventController::class, 'store']);
@@ -26,3 +30,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('orders', [OrderController::class, 'index']);
 });
+
+// Door check-in - an operator action, not a customer one, so it's gated
+// the same way as the rest of the admin surface (HTTP Basic Auth) rather
+// than Sanctum.
+Route::middleware('admin.basic')->post('tickets/{ticket:code}/scan', [TicketController::class, 'scan']);

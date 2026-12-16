@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureBasicAdminAuth;
+use App\Http\Middleware\LogApiRequests;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -28,6 +29,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // Shared by Swagger (config/l5-swagger.php) and the Ticketing
         // module's admin panel - see EnsureBasicAdminAuth.
         $middleware->alias(['admin.basic' => EnsureBasicAdminAuth::class]);
+
+        // Every API request/response gets recorded for the admin "Logovi"
+        // view - see LogApiRequests. Applied to the api group only, not
+        // web, so SPA/admin page loads themselves aren't logged as if they
+        // were API calls.
+        $middleware->api(append: [LogApiRequests::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Belt and braces: even with the above in place, Laravel's default

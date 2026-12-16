@@ -214,6 +214,17 @@ tbody tr:last-child td { border-bottom: none; }
 }
 .verified-ok { color: var(--success); font-weight: 600; }
 .verified-fail { color: var(--danger); font-weight: 600; }
+.email-notice {
+    background: var(--info-bg); color: var(--info); border-radius: 8px;
+    padding: 10px 12px; font-size: 0.85rem; margin: 10px 0;
+}
+.tickets-list { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
+.ticket-card {
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+    text-align: center; background: #fff;
+}
+.ticket-card img { max-width: 100%; height: 50px; }
+.ticket-code { font-family: monospace; font-size: 0.8rem; letter-spacing: 1px; margin-top: 6px; }
 .spinner {
     width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent);
     border-radius: 50%; animation: spin .7s linear infinite;

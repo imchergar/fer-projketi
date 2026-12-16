@@ -25,6 +25,7 @@
 <nav class="admin-nav">
     <a href="{{ route('ticketing.admin.dashboard') }}">Pregled</a>
     <a href="{{ route('ticketing.admin.orders') }}" class="active">Narudžbe</a>
+    <a href="{{ route('ticketing.admin.logs') }}">Logovi</a>
 </nav>
 
 <main class="admin-wrap">

@@ -3,6 +3,7 @@
 namespace Modules\Ticketing\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\RequestLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Modules\Ticketing\Enums\FiscalizationStatus;
@@ -72,6 +73,25 @@ class AdminController extends Controller
             'events' => Event::orderBy('name')->get(),
             'statuses' => FiscalizationStatus::cases(),
         ]);
+    }
+
+    /**
+     * All API request/response traffic, newest first - RequestLog is a
+     * core model (App\Models\RequestLog, written by the core's
+     * LogApiRequests middleware on every /api/* call, not just Ticketing's)
+     * - this tab just reads it. A module depending on a core model is the
+     * normal direction (same as Order -> User); the core still has no idea
+     * this admin view, or Ticketing itself, exists.
+     */
+    public function logs(Request $request)
+    {
+        $logs = RequestLog::query()
+            ->when($request->boolean('errors_only'), fn ($q) => $q->where('status_code', '>=', 400))
+            ->latest('id')
+            ->paginate(50)
+            ->withQueryString();
+
+        return view('ticketing::admin.logs', ['logs' => $logs]);
     }
 
     /**

@@ -12,3 +12,4 @@ Route::get('/', [AdminController::class, 'dashboard'])->name('ticketing.admin.da
 Route::get('/orders', [AdminController::class, 'orders'])->name('ticketing.admin.orders');
 Route::post('/orders/{order}/cancel', [AdminController::class, 'cancel'])->name('ticketing.admin.orders.cancel');
 Route::post('/orders/{order}/resend-fiscalization', [AdminController::class, 'resendFiscalization'])->name('ticketing.admin.orders.resend');
+Route::get('/logs', [AdminController::class, 'logs'])->name('ticketing.admin.logs');

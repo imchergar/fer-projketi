@@ -794,9 +794,15 @@
 
         const p = order.payment;
         const b = order.buyer;
+        const buyerEmail = b ? b.email : (state.me ? state.me.email : null);
+
         body.innerHTML = `
             <p class="muted">Narudžba #${order.id}</p>
             <div class="receipt-total">${formatMoney(order.total_price)}</div>
+            ${buyerEmail ? `
+                <p class="email-notice">📧 Ulaznice smo poslali na <strong>${escapeHtml(buyerEmail)}</strong>
+                   (s barkodom za svaku ulaznicu - pokažite ga na ulazu).</p>
+            ` : ''}
             ${b ? `
                 <div class="payment-box">
                     <div>${b.type === 'business' ? escapeHtml(b.company_name) + ' (OIB ' + escapeHtml(b.oib) + ')' : escapeHtml(b.first_name + ' ' + b.last_name)}</div>
@@ -812,7 +818,14 @@
                     </div>
                 </div>
             ` : ''}
-            <div class="ticket-codes">${order.tickets.map((t) => t.code).join(', ')}</div>
+            <div class="tickets-list">
+                ${order.tickets.map((t) => `
+                    <div class="ticket-card">
+                        <img src="/api/tickets/${encodeURIComponent(t.code)}/barcode" alt="Barkod ${escapeHtml(t.code)}">
+                        <div class="ticket-code">${escapeHtml(t.code)}</div>
+                    </div>
+                `).join('')}
+            </div>
             <div class="receipt-status">
                 <span id="fiscStatus">${fiscalizationBadge(order.fiscalization.status)}</span>
                 <span class="muted" id="fiscHint">Prijava vanjskom fiskalnom servisu je u tijeku u pozadini…</span>

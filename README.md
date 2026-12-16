@@ -24,7 +24,8 @@ docker compose exec app php artisan db:seed
   - Basic Auth: `admin` / `admin` (konfigurabilno, `ADMIN_BASIC_USER` /
     `ADMIN_BASIC_PASSWORD`) - vidi "Admin panel i API docs" ispod.
 - Admin panel (Ticketing modul): `http://localhost:8000/admin/ticketing` -
-  isti admin/admin.
+  isti admin/admin. Tri taba: Pregled (metrike), Narudžbe (storno/resend
+  fiskalizacije), Logovi (svaki API zahtjev/odgovor, greške crveno).
 - Demo korisnik: `demo@example.com` / `password`
 - `docker compose up` diže: `app` (migrira pa servira na :8000), `queue-worker`
   (procesira fiskalizaciju), `mysql`, `redis`. MySQL/Redis portovi prema hostu
@@ -63,7 +64,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-61 test, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+72 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
 pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
 **fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
 WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
@@ -71,9 +72,12 @@ retry/backoff, **plaćanje - potpis se stvarno provjerava** (test da
 krivotvoren payload pada na provjeri), **testne kartice** (uspjeh/odbijena/
 istekla/otkazana, Luhn validacija, odbijena kartica ne ostavlja trag),
 **kupnja bez računa** (gost, poslovni subjekt, OIB validacija, pristup
-narudžbi preko guest_token), admin panel i Swagger docs (Basic Auth),
-profil koji povlači podatke iz modula, i dimni test da se UI stranice
-rendaju.
+narudžbi preko guest_token), **broj karte/barkod/scan** (format koda,
+email s kartama se queue-a, karta se može skenirati točno jednom - drugi
+scan vraća 409), **request/response logovi** (zapisuju se, greške
+označene, lozinka/broj kartice nikad u čitljivom obliku), admin panel i
+Swagger docs (Basic Auth), profil koji povlači podatke iz modula, i dimni
+test da se UI stranice rendaju.
 
 UI (`public/assets/app.js`) namjerno nema vlastite automatske testove izvan
 tog dimnog testa: to je tanak, bezstanišan klijent nad već opsežno testiranim
@@ -418,6 +422,50 @@ korisnika.
       sprječava duplu fiskalizaciju, ne admin kontroler - "blagajna"
       (mock + job) stvarno podržava siguran resend, ovo nije gumb koji
       slučajno ne pokvari ništa.
+  - **Logovi** - svaki `/api/*` zahtjev/odgovor, redovi s greškom
+    (status ≥ 400) vizualno istaknuti crveno, filter "samo greške". Piše
+    ih `App\Http\Middleware\LogApiRequests` - **jezgrin** middleware
+    (primijenjen na cijelu `api` grupu u `bootstrap/app.php`, ne na
+    Ticketing specifično), pa hvata promet bilo kojeg budućeg modula bez
+    da taj modul mora išta napraviti. Admin tab samo čita taj (jezgrin)
+    `App\Models\RequestLog` - modul smije ovisiti o jezgrinom modelu
+    (isti smjer kao `Order` → `User`), jezgra i dalje ne zna da Ticketing
+    (ili njegov admin panel) postoji. Lozinke i broj/CVV kartice se nikad
+    ne spremaju u čitljivom obliku (`LogApiRequests::redact()`) -
+    testirano u `RequestLoggingTest::test_password_and_card_fields_are_never_stored_in_plain_text`.
+
+## Ulaznice: broj karte, barkod, provjera na ulazu
+
+Nakon uspješne kupnje: stranica potvrde pokazuje "📧 Ulaznice smo poslali
+na {email}" i stvarno šalje email (`Modules\Ticketing\Mail\TicketsPurchased`,
+queued - kupac ne čeka slanje maila, isto kao i kod fiskalizacije).
+`MAIL_MAILER=log` po defaultu - ništa ne izlazi iz stroja, cijeli
+renderirani mail (naslov, barkod, kod ulaznice) završi u
+`storage/logs/laravel.log`, dovoljno da se cijeli tok vidi i provjeri
+lokalno bez pravog mail servera.
+
+Broj ulaznice (`Modules\Ticketing\Services\TicketCodeGenerator`) nije
+nasumičan UUID nego `{DOGAĐAJ}-{GODINA}-{JEDINSTVENI BROJ}`, npr.
+`STANDUPC-2026-000042` - naziv događaja transliteriran i skraćen, godina
+iz datuma događaja, pa ID retka ulaznice (već jedinstven i sekvencijalan
+sam po sebi, bez posebnog brojača). Ulaznice se zato kreiraju jedna po
+jedna (ne bulk insert) - broj treba ID retka koji postoji tek nakon
+inserta.
+
+Taj broj je ujedno i sadržaj barkoda: `GET /api/tickets/{code}/barcode`
+(javno, `picqer/php-barcode-generator`, Code128 SVG) - isto načelo kao
+pravi ispisani barkod na papirnatoj karti, ne otkriva ništa što inače ne
+bi pisalo na njoj. Provjera na ulazu:
+
+```
+POST /api/tickets/{code}/scan   (admin.basic - operater, ne kupac)
+```
+
+Prvi scan vrati `200 {"status":"scanned", ...}` i postavi `scanned_at`;
+svaki sljedeći scan iste karte vrati `409 {"status":"already_scanned", ...}`
+umjesto da tiho "uspije" opet - to je jedino što jednokratnu kartu stvarno
+čini jednokratnom (test:
+`TicketScanningTest::test_a_ticket_can_be_scanned_exactly_once`).
 
 ## Pretpostavke i namjerno otvorena pitanja
 

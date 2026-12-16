@@ -4,6 +4,7 @@ namespace Modules\Ticketing\Services;
 
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Modules\Ticketing\Enums\FiscalizationStatus;
 use Modules\Ticketing\Enums\OrderStatus;
@@ -11,8 +12,10 @@ use Modules\Ticketing\Exceptions\CardDeclinedException;
 use Modules\Ticketing\Exceptions\PaymentVerificationException;
 use Modules\Ticketing\Exceptions\SoldOutException;
 use Modules\Ticketing\Jobs\ReportOrderToFiscalizationJob;
+use Modules\Ticketing\Mail\TicketsPurchased;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Models\Order;
+use Modules\Ticketing\Models\Ticket;
 use Modules\Ticketing\Services\Payment\Card;
 use Modules\Ticketing\Services\Payment\PaymentGatewayInterface;
 use Modules\Ticketing\Services\Payment\PaymentVerifier;
@@ -57,7 +60,7 @@ class TicketPurchaseService
     {
         $card ??= Card::fakeApproved();
 
-        return DB::transaction(function () use ($user, $event, $quantity, $buyer, $card) {
+        $order = DB::transaction(function () use ($user, $event, $quantity, $buyer, $card) {
             $updated = DB::table('ticketing_events')
                 ->where('id', $event->id)
                 ->whereRaw('tickets_sold + ? <= capacity', [$quantity])
@@ -83,16 +86,22 @@ class TicketPurchaseService
 
             $this->chargeAndVerify($order, $card);
 
-            $tickets = collect(range(1, $quantity))->map(fn () => [
-                'order_id' => $order->id,
-                'event_id' => $event->id,
-                'user_id' => $user->id,
-                'code' => (string) Str::uuid(),
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
-            $order->tickets()->insert($tickets->all());
+            // Created one at a time (not a bulk insert) because the ticket
+            // number baked into the code - {event}-{year}-{ticket id} (see
+            // TicketCodeGenerator) - needs the row's own id, which only
+            // exists once it's actually been inserted. A placeholder UUID
+            // avoids tripping the unique constraint in between the two
+            // writes; the final code is guaranteed unique on its own since
+            // it's derived from the primary key.
+            for ($i = 0; $i < $quantity; $i++) {
+                $ticket = Ticket::create([
+                    'order_id' => $order->id,
+                    'event_id' => $event->id,
+                    'user_id' => $user->id,
+                    'code' => (string) Str::uuid(),
+                ]);
+                $ticket->update(['code' => TicketCodeGenerator::generate($event, $ticket->id)]);
+            }
 
             // Dispatched after the transaction commits: if we dispatched
             // immediately, a fast queue worker could pick the job up and
@@ -100,8 +109,16 @@ class TicketPurchaseService
             // separate DB connection - doesn't exist yet.
             ReportOrderToFiscalizationJob::dispatch($order->id)->afterCommit();
 
-            return $order->load(['tickets', 'payment']);
+            return $order->load(['tickets', 'payment', 'event']);
         });
+
+        // Outside the transaction, so it only ever fires once the purchase
+        // has actually committed - DB::transaction() only returns normally
+        // on success, any exception above (sold out, declined card, etc.)
+        // propagates to the caller instead of reaching this line.
+        Mail::to($user->email)->queue(new TicketsPurchased($order));
+
+        return $order;
     }
 
     /**

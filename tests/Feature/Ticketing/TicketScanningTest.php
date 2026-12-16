@@ -1,0 +1,99 @@
+<?php
+
+namespace Tests\Feature\Ticketing;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use Modules\Ticketing\Mail\TicketsPurchased;
+use Modules\Ticketing\Models\Event;
+use Modules\Ticketing\Models\Order;
+use Modules\Ticketing\Services\TicketPurchaseService;
+use Tests\TestCase;
+
+class TicketScanningTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function buyTicket(): Order
+    {
+        Queue::fake();
+        Mail::fake();
+        $user = User::factory()->create();
+        $event = Event::factory()->create(['name' => 'Stand-up Comedy Night: Zagreb']);
+
+        return app(TicketPurchaseService::class)->purchase($user, $event, 1);
+    }
+
+    public function test_ticket_code_is_built_from_the_event_and_its_year_plus_a_unique_number(): void
+    {
+        $order = $this->buyTicket();
+        $ticket = $order->tickets->first();
+
+        $this->assertMatchesRegularExpression('/^[A-Z0-9]+-\d{4}-\d{6}$/', $ticket->code);
+        $this->assertStringContainsString((string) $order->event->starts_at->format('Y'), $ticket->code);
+        $this->assertStringEndsWith(sprintf('%06d', $ticket->id), $ticket->code);
+    }
+
+    public function test_a_purchase_queues_a_tickets_email_to_the_buyer(): void
+    {
+        Queue::fake();
+        Mail::fake();
+        $user = User::factory()->create();
+        $event = Event::factory()->create();
+
+        $order = app(TicketPurchaseService::class)->purchase($user, $event, 2);
+
+        Mail::assertQueued(TicketsPurchased::class, fn ($mail) => $mail->order->id === $order->id
+            && $mail->hasTo($user->email));
+    }
+
+    public function test_the_barcode_endpoint_returns_an_svg_image_without_authentication(): void
+    {
+        $order = $this->buyTicket();
+        $ticket = $order->tickets->first();
+
+        $response = $this->get("/api/tickets/{$ticket->code}/barcode");
+
+        $response->assertOk();
+        $this->assertStringContainsString('image/svg+xml', $response->headers->get('Content-Type'));
+        $this->assertStringContainsString('<svg', $response->getContent());
+    }
+
+    public function test_scanning_a_ticket_requires_admin_basic_auth(): void
+    {
+        $order = $this->buyTicket();
+        $ticket = $order->tickets->first();
+
+        $this->postJson("/api/tickets/{$ticket->code}/scan")->assertUnauthorized();
+    }
+
+    public function test_a_ticket_can_be_scanned_exactly_once(): void
+    {
+        $order = $this->buyTicket();
+        $ticket = $order->tickets->first();
+
+        $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+            ->postJson("/api/tickets/{$ticket->code}/scan")
+            ->assertOk()
+            ->assertJsonPath('status', 'scanned');
+
+        $this->assertNotNull($ticket->fresh()->scanned_at);
+
+        // Second scan of the same ticket must not silently succeed again -
+        // this is the actual anti-fraud guarantee ("single use" only means
+        // something if a second attempt is rejected).
+        $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+            ->postJson("/api/tickets/{$ticket->code}/scan")
+            ->assertStatus(409)
+            ->assertJsonPath('status', 'already_scanned');
+    }
+
+    public function test_scanning_an_unknown_code_404s(): void
+    {
+        $this->withServerVariables(['PHP_AUTH_USER' => 'admin', 'PHP_AUTH_PW' => 'admin'])
+            ->postJson('/api/tickets/DOES-NOT-EXIST/scan')
+            ->assertNotFound();
+    }
+}
