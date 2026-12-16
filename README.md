@@ -650,9 +650,14 @@ jezgra zna tko je taj modul.
   zahtjev s istim ključem vratio identičan odgovor umjesto da kupi drugu
   ulaznicu. Ovo je standardan obrazac za svaki "kupi/plati" endpoint koji
   mora preživjeti izgubljene odgovore, ne samo nišni rubni slučaj.
-- Role/permission sloj (trenutno: svaki prijavljeni korisnik smije sve -
-  CRUD nad korisnicima, kreiranje eventova). Nije traženo u zadatku, pa
-  nisam dodavao Spatie permissions da ne nadogradim opseg bez potrebe.
+- ~~Role/permission sloj~~ - dodano (vidi "Uloge" iznad: `user`/`support`/
+  `operator`/`master`, rangirano, bez ikakve ovisnosti o Spatie
+  permissions - samo jedan enum + dva middlewarea). Ono što bih dodao s
+  više vremena: finija granulacija unutar jezgre same (trenutno svaki
+  prijavljeni korisnik smije CRUD nad bilo kojim drugim korisnikom osim
+  promjene uloge - npr. "samo svoj profil" ili "samo master smije
+  brisati korisnike" nije implementirano jer nije bilo eksplicitno
+  traženo).
 - `UserDeletionGuard` kako je opisano gore.
 - Storno/cancel tok za fiskalizaciju kako je opisano gore.
 - Stvarni HTTP/payment klijent umjesto `RandomFiscalizationClient` (fiskalizacija
