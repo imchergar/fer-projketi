@@ -64,7 +64,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-83 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+88 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
 pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
 **fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
 WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
@@ -244,9 +244,23 @@ Testirano i da provjera stvarno nešto hvata, ne samo da postoji
 (`PaymentTest::test_a_tampered_payload_fails_signature_verification`) -
 promijeni iznos u payloadu nakon potpisivanja i provjera mora pasti.
 
-Zamjena za pravi gateway kasnije = jedan binding u
-`TicketingServiceProvider::register()` (`PaymentGatewayInterface`), bez
-dodirivanja `TicketPurchaseService`-a.
+Zamjena za pravi gateway nije ni binding koji treba dirati - `config('ticketing.payment.gateway')`
+(env `TICKETING_PAYMENT_GATEWAY`, default `simulated`) ide kroz
+`Modules\Ticketing\Services\Payment\PaymentGatewayFactory`, koja ili
+prepozna kratko ime iz svoje interne mape (danas samo `simulated`), ili -
+ako vrijednost nije poznato ime - tretira je kao puno ime klase i
+razriješi je kroz kontejner. Bilo koja klasa koja implementira
+`PaymentGatewayInterface` može se tako odabrati samo promjenom env
+varijable, bez diranja `PaymentGatewayFactory`-a, `TicketingServiceProvider`-a,
+`TicketPurchaseService`-a ili bilo čega drugog u modulu - sve to zna samo
+za `PaymentGatewayInterface`, nikad za konkretnu klasu. Vlastite
+vjerodajnice novog gatewaya (API ključ, shop ID...) dobivaju vlastiti
+`ticketing.payment.*` config i vlastiti contextual binding u
+`TicketingServiceProvider::register()`, isto kako `SimulatedPaymentGateway`
+danas dobiva svoj `$secret`. Provjereno uživo tijekom razvoja: privremena
+klasa izvan mape, odabrana samo preko `TICKETING_PAYMENT_GATEWAY=Puno\Ime\Klase`,
+odmah je obradila pravu kupnju - obrisana nakon provjere. Mehanički
+dokazano i u `tests/Feature/Ticketing/PaymentGatewaySwitchTest.php`.
 
 ## Plaćanje kao prave stranice (redirect flow) + kupnja bez računa
 
@@ -541,10 +555,10 @@ jezgra zna tko je taj modul.
   nisam dodavao Spatie permissions da ne nadogradim opseg bez potrebe.
 - `UserDeletionGuard` kako je opisano gore.
 - Storno/cancel tok za fiskalizaciju kako je opisano gore.
-- Stvarni HTTP/payment klijent umjesto `RandomFiscalizationClient` /
-  `SimulatedPaymentGateway` - zamjena je jedan binding u
-  `TicketingServiceProvider::register()` za svaki, ostatak sustava se ne
-  mijenja.
+- Stvarni HTTP/payment klijent umjesto `RandomFiscalizationClient` (fiskalizacija
+  i dalje samo jedan binding) / `SimulatedPaymentGateway` (plaćanje je već
+  config/env promjena, vidi `PaymentGatewayFactory` gore) - ostatak sustava
+  se ne mijenja ni za jedno ni za drugo.
 - Laravel Horizon umjesto gole `queue:work` za nadzor/metrike queuea u
   produkciji, i php-fpm+nginx umjesto `artisan serve` da nestane i ono
   ~0.3% TCP-drop stropa iz load testa.

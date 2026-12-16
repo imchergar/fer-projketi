@@ -10,6 +10,7 @@ use Modules\Ticketing\Enrichers\TicketingProfileEnricher;
 use Modules\Ticketing\Models\Order;
 use Modules\Ticketing\Services\Fiscalization\FiscalizationClientInterface;
 use Modules\Ticketing\Services\Fiscalization\RandomFiscalizationClient;
+use Modules\Ticketing\Services\Payment\PaymentGatewayFactory;
 use Modules\Ticketing\Services\Payment\PaymentGatewayInterface;
 use Modules\Ticketing\Services\Payment\PaymentVerifier;
 use Modules\Ticketing\Services\Payment\SimulatedPaymentGateway;
@@ -30,9 +31,20 @@ class TicketingServiceProvider extends ServiceProvider
 
         $this->app->bind(FiscalizationClientInterface::class, RandomFiscalizationClient::class);
 
-        $this->app->bind(PaymentGatewayInterface::class, fn ($app) => new SimulatedPaymentGateway(
-            $app['config']->get('ticketing.payment.secret'),
-        ));
+        // SimulatedPaymentGateway's one scalar dependency ($secret) can't
+        // be autowired by type - tell the container where it comes from
+        // whenever *that* concrete class is built. A different driver
+        // would get its own such binding here for its own credentials.
+        $this->app->when(SimulatedPaymentGateway::class)
+            ->needs('$secret')
+            ->give(fn ($app) => $app['config']->get('ticketing.payment.secret'));
+
+        // The purchase flow only ever asks for PaymentGatewayInterface;
+        // which concrete class that resolves to is entirely driven by
+        // config('ticketing.payment.gateway') - see PaymentGatewayFactory.
+        $this->app->bind(PaymentGatewayInterface::class, fn ($app) => $app->make(PaymentGatewayFactory::class)
+            ->make($app['config']->get('ticketing.payment.gateway')));
+
         $this->app->singleton(PaymentVerifier::class, fn ($app) => new PaymentVerifier(
             $app['config']->get('ticketing.payment.secret'),
         ));

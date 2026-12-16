@@ -23,11 +23,23 @@ return [
     ],
 
     'payment' => [
+        // Which payment gateway to charge cards through - either a short
+        // name registered in PaymentGatewayFactory::DRIVERS (built-in:
+        // "simulated"), or the fully-qualified class name of any class
+        // implementing PaymentGatewayInterface. The purchase flow
+        // (TicketPurchaseService, OrderController, ...) only ever depends
+        // on that interface, so switching processors - or adding a brand
+        // new one - is this one line, nothing else in the module changes.
+        // See PaymentGatewayFactory and TicketingServiceProvider::register().
+        'gateway' => env('TICKETING_PAYMENT_GATEWAY', 'simulated'),
+
         // Shared secret the simulated gateway signs payment payloads with,
         // and that PaymentVerifier uses to independently re-check them -
         // the same "shared secret" pattern real gateways use for signed
         // webhooks (e.g. Stripe's webhook signing secret). Never a real
-        // credential; this never talks to a real processor.
+        // credential; this never talks to a real processor. A different
+        // gateway driver would read its own credentials from its own
+        // config keys here instead (e.g. 'wspay' => ['shop_id' => ...]).
         'secret' => env('TICKETING_PAYMENT_SECRET', 'local-simulated-payment-secret-change-me'),
     ],
 ];
