@@ -135,6 +135,7 @@ class UserController extends Controller
             )),
             new OA\Response(response: 403, description: 'Pokušaj promjene "role" od strane korisnika koji nije master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 404, description: 'Nepostojeći korisnik', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 409, description: 'Pokušaj uklanjanja master uloge zadnjem master korisniku u sustavu', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 422, description: 'Validacijska greška', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
@@ -147,7 +148,15 @@ class UserController extends Controller
         $data = $request->safe()->only(['name', 'email']);
 
         if ($request->has('role')) {
-            $data['role'] = $request->validated('role') ?? UserRole::User;
+            $newRole = $request->validated('role') ?? UserRole::User->value;
+
+            if ($this->isLastMaster($user) && $newRole !== UserRole::Master->value) {
+                return response()->json([
+                    'message' => 'Ovo je zadnji master korisnik u sustavu - uklanjanje uloge bi ostavilo CRM bez ikoga tko može kreirati ili promicati korisnike.',
+                ], 409);
+            }
+
+            $data['role'] = $newRole;
         }
 
         if ($password = $request->validated('password')) {
@@ -163,16 +172,39 @@ class UserController extends Controller
         path: '/users/{user}',
         tags: ['Korisnici'],
         security: [['sanctum' => []]],
+        description: 'Master-only (vidi App\\Enums\\UserRole) - isti razlog kao kod kreiranja: brisanje korisnika je dovoljno osjetljiva radnja da mora biti ograničena, ne dostupna bilo kojem prijavljenom računu.',
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         responses: [
             new OA\Response(response: 204, description: 'Korisnik obrisan - prazno tijelo odgovora'),
+            new OA\Response(response: 403, description: 'Prijavljeni korisnik nije master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 404, description: 'Nepostojeći korisnik', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 409, description: 'Pokušaj brisanja zadnjeg master korisnika u sustavu', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
         ],
     )]
     public function destroy(User $user)
     {
+        if ($this->isLastMaster($user)) {
+            return response()->json([
+                'message' => 'Ovo je zadnji master korisnik u sustavu - brisanje bi ostavilo CRM bez ikoga tko može kreirati ili promicati korisnike.',
+            ], 409);
+        }
+
         $user->delete();
 
         return response()->json(status: 204);
+    }
+
+    /**
+     * True when $user is a Master and no other Master account exists -
+     * deleting them, or taking their role away, would leave the CRM with
+     * no one able to create or promote anyone back to Master (the only
+     * role that can). There is deliberately no "break glass" recovery
+     * path for that short of a direct database edit, so this is checked
+     * before the action happens rather than documented as an accepted risk.
+     */
+    private function isLastMaster(User $user): bool
+    {
+        return $user->role === UserRole::Master
+            && User::where('role', UserRole::Master)->where('id', '!=', $user->id)->doesntExist();
     }
 }

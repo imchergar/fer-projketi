@@ -5,6 +5,7 @@ namespace Tests\Feature\Ticketing;
 use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Modules\Ticketing\Enums\FiscalizationStatus;
 use Modules\Ticketing\Enums\OrderStatus;
@@ -143,5 +144,33 @@ class AdminTest extends TestCase
 
         $this->assertSame(0, $calls);
         $this->assertSame('ORIGINAL', $order->fresh()->fiscalization_confirmation_number);
+    }
+
+    public function test_the_dashboard_does_not_run_a_query_per_event(): void
+    {
+        // Regression test: dashboard() used to call $event->orders()->get()
+        // inside a map() over every event - one extra query per event
+        // (N+1). Query count must stay flat as the number of events grows,
+        // not scale with it.
+        Event::factory()->count(3)->create();
+        DB::enableQueryLog();
+
+        $this->withServerVariables($this->basicAuthAs(UserRole::Support))
+            ->get('/admin/ticketing')
+            ->assertOk();
+
+        $queriesFor3Events = count(DB::getQueryLog());
+        DB::flushQueryLog();
+
+        Event::factory()->count(12)->create();
+        DB::flushQueryLog(); // the inserts above must not count toward the request below
+
+        $this->withServerVariables($this->basicAuthAs(UserRole::Support))
+            ->get('/admin/ticketing')
+            ->assertOk();
+
+        $queriesFor15Events = count(DB::getQueryLog());
+
+        $this->assertSame($queriesFor3Events, $queriesFor15Events);
     }
 }

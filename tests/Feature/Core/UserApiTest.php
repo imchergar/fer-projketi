@@ -140,11 +140,57 @@ class UserApiTest extends TestCase
 
     public function test_it_deletes_a_user(): void
     {
-        $this->authenticated();
+        $this->authenticatedAsMaster();
         $user = User::factory()->create();
 
         $this->deleteJson("/api/users/{$user->id}")->assertNoContent();
         $this->assertDatabaseMissing('users', ['id' => $user->id]);
+    }
+
+    public function test_deleting_a_user_requires_the_master_role(): void
+    {
+        $this->authenticated(); // plain "user" role
+        $target = User::factory()->create();
+
+        $this->deleteJson("/api/users/{$target->id}")->assertForbidden();
+        $this->assertDatabaseHas('users', ['id' => $target->id]);
+    }
+
+    public function test_the_last_master_cannot_be_deleted(): void
+    {
+        $lastMaster = $this->authenticatedAsMaster();
+
+        $this->deleteJson("/api/users/{$lastMaster->id}")
+            ->assertStatus(409);
+        $this->assertDatabaseHas('users', ['id' => $lastMaster->id]);
+    }
+
+    public function test_a_master_can_be_deleted_when_another_master_remains(): void
+    {
+        $this->authenticatedAsMaster();
+        $otherMaster = User::factory()->master()->create();
+
+        $this->deleteJson("/api/users/{$otherMaster->id}")->assertNoContent();
+        $this->assertDatabaseMissing('users', ['id' => $otherMaster->id]);
+    }
+
+    public function test_the_last_masters_role_cannot_be_downgraded(): void
+    {
+        $lastMaster = $this->authenticatedAsMaster();
+
+        $this->putJson("/api/users/{$lastMaster->id}", ['role' => 'support'])
+            ->assertStatus(409);
+        $this->assertSame(UserRole::Master, $lastMaster->fresh()->role);
+    }
+
+    public function test_a_masters_role_can_be_downgraded_when_another_master_remains(): void
+    {
+        $this->authenticatedAsMaster();
+        $otherMaster = User::factory()->master()->create();
+
+        $this->putJson("/api/users/{$otherMaster->id}", ['role' => 'support'])
+            ->assertOk()
+            ->assertJsonPath('data.role', 'support');
     }
 
     public function test_profile_includes_base_fields_and_an_empty_modules_object_with_no_orders(): void

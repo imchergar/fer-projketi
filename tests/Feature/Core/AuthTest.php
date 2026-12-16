@@ -92,4 +92,39 @@ class AuthTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.id', $user->id);
     }
+
+    public function test_login_is_rate_limited_after_repeated_failures(): void
+    {
+        $user = User::factory()->create(['password' => bcrypt('password123')]);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/login', ['email' => $user->email, 'password' => 'wrong'])
+                ->assertUnprocessable();
+        }
+
+        // The 6th attempt within a minute, for the same email, is
+        // throttled - brute-forcing a known email can't just keep trying
+        // forever (RateLimiter::for('login') in AppServiceProvider).
+        $this->postJson('/api/login', ['email' => $user->email, 'password' => 'wrong'])
+            ->assertStatus(429);
+    }
+
+    public function test_registration_is_rate_limited_after_repeated_attempts(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/register', [
+                'name' => 'Spam Bot',
+                'email' => "spam{$i}@example.com",
+                'password' => 'password123',
+            ])->assertCreated();
+        }
+
+        // Same IP, 6th registration within a minute - throttled regardless
+        // of email, so mass account creation can't just rotate emails.
+        $this->postJson('/api/register', [
+            'name' => 'Spam Bot',
+            'email' => 'spam-overflow@example.com',
+            'password' => 'password123',
+        ])->assertStatus(429);
+    }
 }

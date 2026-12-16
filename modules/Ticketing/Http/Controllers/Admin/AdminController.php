@@ -23,11 +23,16 @@ class AdminController extends Controller
 {
     public function dashboard()
     {
+        // Eager-load each event's paid orders in one query instead of
+        // querying per event inside the map() below (N+1) - this page is
+        // read on every dashboard load, so it scales with event count
+        // either way; eager loading just does it in 2 queries instead of
+        // N+1.
         $events = Event::query()
-            ->withCount(['orders as paid_orders_count' => fn ($q) => $q->where('status', OrderStatus::Paid)])
+            ->with(['orders' => fn ($q) => $q->where('status', OrderStatus::Paid)])
             ->get()
             ->map(function (Event $event) {
-                $paidOrders = $event->orders()->where('status', OrderStatus::Paid)->get();
+                $paidOrders = $event->orders;
 
                 return (object) [
                     'event' => $event,

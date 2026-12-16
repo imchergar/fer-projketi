@@ -66,7 +66,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-102 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+110 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
 pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
 **fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
 WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
@@ -442,7 +442,7 @@ izravno):
 | `user` (default) | Ništa posebno - obična CRM mušterija, koristi samo vlastiti račun preko API-ja. |
 | `support` | + Otvoriti admin panel (Pregled, Narudžbe-pregled, Logovi) - samo gledanje. |
 | `operator` | + Raditi nešto na admin panelu: stornirati narudžbu, ponovno poslati fiskalizaciju, skenirati ulaznicu na vratima. |
-| `master` | + Kreirati nove korisnike (`POST /api/users`) i mijenjati tuđu ulogu. |
+| `master` | + Kreirati i brisati korisnike (`POST`/`DELETE /api/users`) i mijenjati tuđu ulogu. Zadnji master se ne može ni obrisati ni degradirati - vidi "Pretpostavke i namjerno otvorena pitanja". |
 
 Admin panel je zaštićen HTTP Basic Authom koji se **ne provjerava protiv
 dijeljene lozinke**, nego protiv pravog CRM korisnika - email kao
@@ -641,6 +641,45 @@ analogni mehanizam kao `ProfileEnricher` - npr. `UserDeletionGuard`
 sučelje koje jezgra poziva prije brisanja ("ima li itko prigovor?") a modul
 implementira da vrati grešku ili sam odradi arhiviranje - opet bez da
 jezgra zna tko je taj modul.
+
+**Drugo dodatno pitanje koje sam primijetio (i ovo sam popravio, ne samo
+zapisao):** uvođenjem uloga otvorio se "zadnji master" problem - kako se
+uopće kreira prvi master (kokoš-i-jaje, jer `POST /api/users` već traži
+mastera), i što ako se zadnji master obriše ili degradira? Provjereno
+uživo tijekom razvoja: prije popravka, **bilo koji** prijavljeni korisnik
+(uključujući običnog kupca) mogao je obrisati master račun preko
+`DELETE /api/users/{id}` - ta ruta uopće nije imala provjeru uloge. Dva
+popravka: `destroy()` je sada Master-only (isti razlog kao i kreiranje -
+simetrično), i dodana je provjera da se zadnji master ne može ni obrisati
+ni degradirati (`UserController::isLastMaster()`) - bez toga bi CRM mogao
+ostati bez ikoga tko smije kreirati ili promicati korisnike, bez puta
+natrag osim direktne izmjene baze. Prvi master i dalje mora doći iz
+seedera/migracije (nema "postani prvi admin" samoposlužnog toka - to je
+namjerna odluka, ne previd: taj tok bi bio trivijalan vektor za
+privilege escalation na praznoj bazi).
+
+## Naknadna provjera najboljih praksi
+
+Prolaz kroz projekt tražeći tipične propuste, ne nešto traženo u zadatku
+samom - dva su nađena i popravljena (ne samo zapisana):
+
+1. **Nije bilo rate limitinga na `POST /login` i `POST /register`.**
+   Provjereno uživo prije popravka: 10 pogrešnih pokušaja prijave zaredom,
+   svih 10 je prošlo bez ikakvog ograničenja - klasičan brute-force/
+   credential-stuffing vektor na javno dostupnom endpointu. Popravljeno s
+   `RateLimiter::for('login'/'register')` u `AppServiceProvider` (5/min,
+   `login` ključan po email+IP paru - isti obrazac kao Laravel Fortify,
+   da rotacija IP-a ne zaobiđe limit po jednom računu, a da jedan loš
+   akter na dijeljenom IP-u ne blokira svakoga drugog). Testirano:
+   `AuthTest::test_login_is_rate_limited_after_repeated_failures` i
+   analogno za registraciju; uživo potvrđeno - 6. pokušaj vraća `429`.
+2. **N+1 upit u `AdminController::dashboard()`.** Petlja je za svaki
+   događaj zasebno dohvaćala plaćene narudžbe (`$event->orders()->get()`
+   unutar `map()`) umjesto da ih eager-loada jednim upitom. Popravljeno s
+   `Event::query()->with(['orders' => ...])`. Regresijski test
+   (`AdminTest::test_the_dashboard_does_not_run_a_query_per_event`) broji
+   stvarne SQL upite za 3 naspram 15 događaja i traži da ostanu isti broj
+   - ne samo da stranica radi, nego da ne postane sporija s rastom baze.
 
 ## Što bih napravio dalje s više vremena
 
