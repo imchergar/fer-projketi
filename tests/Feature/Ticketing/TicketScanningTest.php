@@ -26,14 +26,30 @@ class TicketScanningTest extends TestCase
         return app(TicketPurchaseService::class)->purchase($user, $event, 1);
     }
 
-    public function test_ticket_code_is_built_from_the_event_and_its_year_plus_a_unique_number(): void
+    public function test_ticket_code_is_built_from_the_event_and_its_year_plus_a_random_code(): void
     {
         $order = $this->buyTicket();
         $ticket = $order->tickets->first();
 
-        $this->assertMatchesRegularExpression('/^[A-Z0-9]+-\d{4}-\d{6}$/', $ticket->code);
+        // 8-character random suffix - not the ticket's row id or any other
+        // sequential value, so seeing one valid code never implies what
+        // the next one looks like.
+        $this->assertMatchesRegularExpression('/^[A-Z0-9]+-\d{4}-[A-Z0-9]{8}$/', $ticket->code);
         $this->assertStringContainsString((string) $order->event->starts_at->format('Y'), $ticket->code);
-        $this->assertStringEndsWith(sprintf('%06d', $ticket->id), $ticket->code);
+        $this->assertStringNotContainsString(sprintf('%06d', $ticket->id), $ticket->code);
+    }
+
+    public function test_two_tickets_in_the_same_order_get_different_random_codes(): void
+    {
+        Queue::fake();
+        Mail::fake();
+        $event = Event::factory()->create(['capacity' => 10]);
+
+        $order = app(TicketPurchaseService::class)->purchase(User::factory()->create(), $event, 2);
+
+        [$first, $second] = $order->tickets;
+
+        $this->assertNotSame($first->code, $second->code);
     }
 
     public function test_a_purchase_queues_a_tickets_email_to_the_buyer(): void

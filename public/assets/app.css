@@ -208,12 +208,6 @@ tbody tr:last-child td { border-bottom: none; }
 /* checkout receipt */
 .receipt-total { font-size: 1.4rem; font-weight: 700; margin: 10px 0; }
 .receipt-status { display: flex; align-items: center; gap: 10px; margin: 14px 0; }
-.payment-box {
-    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-    padding: 10px 12px; font-size: 0.85rem; margin: 10px 0; display: flex; flex-direction: column; gap: 4px;
-}
-.verified-ok { color: var(--success); font-weight: 600; }
-.verified-fail { color: var(--danger); font-weight: 600; }
 .email-notice {
     background: var(--info-bg); color: var(--info); border-radius: 8px;
     padding: 10px 12px; font-size: 0.85rem; margin: 10px 0;

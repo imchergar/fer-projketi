@@ -15,7 +15,6 @@ use Modules\Ticketing\Jobs\ReportOrderToFiscalizationJob;
 use Modules\Ticketing\Mail\TicketsPurchased;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Models\Order;
-use Modules\Ticketing\Models\Ticket;
 use Modules\Ticketing\Services\Payment\Card;
 use Modules\Ticketing\Services\Payment\PaymentGatewayInterface;
 use Modules\Ticketing\Services\Payment\PaymentVerifier;
@@ -86,22 +85,16 @@ class TicketPurchaseService
 
             $this->chargeAndVerify($order, $card);
 
-            // Created one at a time (not a bulk insert) because the ticket
-            // number baked into the code - {event}-{year}-{ticket id} (see
-            // TicketCodeGenerator) - needs the row's own id, which only
-            // exists once it's actually been inserted. A placeholder UUID
-            // avoids tripping the unique constraint in between the two
-            // writes; the final code is guaranteed unique on its own since
-            // it's derived from the primary key.
-            for ($i = 0; $i < $quantity; $i++) {
-                $ticket = Ticket::create([
-                    'order_id' => $order->id,
-                    'event_id' => $event->id,
-                    'user_id' => $user->id,
-                    'code' => (string) Str::uuid(),
-                ]);
-                $ticket->update(['code' => TicketCodeGenerator::generate($event, $ticket->id)]);
-            }
+            $tickets = collect(range(1, $quantity))->map(fn () => [
+                'order_id' => $order->id,
+                'event_id' => $event->id,
+                'user_id' => $user->id,
+                'code' => TicketCodeGenerator::generate($event),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $order->tickets()->insert($tickets->all());
 
             // Dispatched after the transaction commits: if we dispatched
             // immediately, a fast queue worker could pick the job up and

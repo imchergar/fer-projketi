@@ -796,6 +796,10 @@
         const b = order.buyer;
         const buyerEmail = b ? b.email : (state.me ? state.me.email : null);
 
+        // Deliberately minimal: a customer wants to see what they bought
+        // and that it worked - not a crypto audit trail. The signature,
+        // full buyer record etc. are still on GET /api/orders/{id} and in
+        // the admin panel for anyone who actually needs them.
         body.innerHTML = `
             <p class="muted">Narudžba #${order.id}</p>
             <div class="receipt-total">${formatMoney(order.total_price)}</div>
@@ -803,21 +807,7 @@
                 <p class="email-notice">📧 Ulaznice smo poslali na <strong>${escapeHtml(buyerEmail)}</strong>
                    (s barkodom za svaku ulaznicu - pokažite ga na ulazu).</p>
             ` : ''}
-            ${b ? `
-                <div class="payment-box">
-                    <div>${b.type === 'business' ? escapeHtml(b.company_name) + ' (OIB ' + escapeHtml(b.oib) + ')' : escapeHtml(b.first_name + ' ' + b.last_name)}</div>
-                    <div class="muted">${escapeHtml(b.email)} · ${escapeHtml(b.phone)}</div>
-                </div>
-            ` : ''}
-            ${p ? `
-                <div class="payment-box">
-                    <div>${p.method.toUpperCase()} •••• ${escapeHtml(p.card_last4)}</div>
-                    <div class="muted">Transakcija: ${escapeHtml(p.transaction_id)}</div>
-                    <div class="${p.verified ? 'verified-ok' : 'verified-fail'}">
-                        ${p.verified ? '✓ Potpis transakcije verificiran (HMAC-SHA256)' : '✗ Potpis NIJE valjan'}
-                    </div>
-                </div>
-            ` : ''}
+            ${p ? `<p class="muted" style="font-size:0.82rem">Transakcija: ${escapeHtml(p.transaction_id)}</p>` : ''}
             <div class="tickets-list">
                 ${order.tickets.map((t) => `
                     <div class="ticket-card">
@@ -828,7 +818,7 @@
             </div>
             <div class="receipt-status">
                 <span id="fiscStatus">${fiscalizationBadge(order.fiscalization.status)}</span>
-                <span class="muted" id="fiscHint">Prijava vanjskom fiskalnom servisu je u tijeku u pozadini…</span>
+                <span class="muted" id="fiscHint">Fiskalni račun se izdaje u pozadini…</span>
             </div>
             ${guestToken ? `<p class="muted" style="margin-top:14px">Sačuvajte ovu poveznicu - vraća vas na ovu potvrdu: <br><code>${escapeHtml(window.location.href)}</code></p>` : ''}
         `;

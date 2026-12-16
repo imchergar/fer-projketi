@@ -64,7 +64,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-72 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
+73 testa, fokus na: auth + registracija, CRUD/pretraga korisnika, javno
 pregledavanje događaja, **prodaja zadnje ulaznice pod konkurencijom**,
 **fiskalizacija se nikad ne šalje dvaput** (uključujući regresiju za
 WithoutOverlapping lock koji ne istječe - vidi "Fiskalizacija" ispod),
@@ -444,13 +444,15 @@ renderirani mail (naslov, barkod, kod ulaznice) završi u
 `storage/logs/laravel.log`, dovoljno da se cijeli tok vidi i provjeri
 lokalno bez pravog mail servera.
 
-Broj ulaznice (`Modules\Ticketing\Services\TicketCodeGenerator`) nije
-nasumičan UUID nego `{DOGAĐAJ}-{GODINA}-{JEDINSTVENI BROJ}`, npr.
-`STANDUPC-2026-000042` - naziv događaja transliteriran i skraćen, godina
-iz datuma događaja, pa ID retka ulaznice (već jedinstven i sekvencijalan
-sam po sebi, bez posebnog brojača). Ulaznice se zato kreiraju jedna po
-jedna (ne bulk insert) - broj treba ID retka koji postoji tek nakon
-inserta.
+Broj ulaznice (`Modules\Ticketing\Services\TicketCodeGenerator`) je
+`{DOGAĐAJ}-{GODINA}-{NASUMIČNI KOD}`, npr. `STANDUPC-2026-7K9XQPM2` -
+naziv događaja transliteriran i skraćen, godina iz datuma događaja, a
+zadnji dio je 8 nasumičnih znakova (`random_int`, abeceda bez vizualno
+sličnih znakova 0/O, 1/I/L - lakše se čita s ispisane karte). Namjerno
+NIJE ID retka ulaznice niti išta drugo sekvencijalno: broj koji raste za
+jedan (`...-000042`, pa `...-000043`) otkriva uzorak - bilo tko tko vidi
+jednu valjanu kartu može pogađati sljedeće. Nasumičan kod to onemogućuje.
+Ulaznice se zato kreiraju bulk insertom (kod ne ovisi o ID-u retka).
 
 Taj broj je ujedno i sadržaj barkoda: `GET /api/tickets/{code}/barcode`
 (javno, `picqer/php-barcode-generator`, Code128 SVG) - isto načelo kao
