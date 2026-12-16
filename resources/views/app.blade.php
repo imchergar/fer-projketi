@@ -12,7 +12,7 @@
 
 <header class="topbar">
     <div class="topbar-inner">
-        <span class="brand">Fer <span class="brand-accent">Projekti</span> <span class="muted" style="font-weight:400">— Ticketing</span></span>
+        <a href="/" class="brand">Fer <span class="brand-accent">Projekti</span> <span class="muted" style="font-weight:400">— Ticketing</span></a>
         <div class="who">
             <span id="whoName" class="hidden"></span>
             <button id="loginBtn" class="btn btn-primary btn-sm">Prijava</button>

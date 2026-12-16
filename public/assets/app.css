@@ -45,7 +45,11 @@ body {
     align-items: center;
     justify-content: space-between;
 }
-.brand { font-weight: 700; font-size: 1.1rem; }
+.brand {
+    font-weight: 700; font-size: 1.1rem; color: var(--text);
+    text-decoration: none; cursor: pointer;
+}
+.brand:hover { opacity: .85; }
 .brand-accent { color: var(--accent); }
 .who { display: flex; align-items: center; gap: 12px; }
 
