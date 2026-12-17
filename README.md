@@ -1,10 +1,11 @@
-# CRM + Ticketing (take-home assignment)
+# CRM + Ticketing
 
-Laravel 12 / PHP 8.4 API: a CRM core (users) + a **Ticketing** module that
-can be enabled/disabled without a single change to the core. The focus was
-on the separation between core and module, correctness for concurrent
-purchases of the last ticket, and a correct, non-blocking integration with
-an unreliable external service.
+Laravel 12 / PHP 8.4 API: a CRM core (users) plus a **Ticketing** module
+that can be enabled or disabled without touching the core at all. The
+design centers on three things: a strict one-way dependency between the
+core and its modules, correctness for concurrent purchases of the last
+ticket, and a non-blocking integration with an external service that can
+be slow or unreliable.
 
 ## Running it
 
@@ -15,12 +16,11 @@ docker compose exec app php artisan db:seed
 ```
 
 - **UI for manual testing**: `http://localhost:8000` - login, CRM (users,
-  search, CRUD), events + "buying" tickets with payment (simulated) that
+  search, CRUD), events + buying tickets with payment (simulated) that
   live-tracks fiscalization status while it's processed in the background,
   a profile with orders/tickets. Vanilla HTML/CSS/JS, no build step
-  (`public/assets`), a plain client over `/api/*` - not part of the
-  graded architecture, just makes it easier to manually try out what the
-  API does.
+  (`public/assets`) - a plain client over `/api/*`, useful for exercising
+  the API by hand rather than part of the service architecture itself.
 - API: `http://localhost:8000/api`
 - API documentation (Swagger/OpenAPI): `http://localhost:8000/api/documentation`
   - Basic Auth: one shared password, configurable via
@@ -44,11 +44,9 @@ docker compose exec app php artisan db:seed
   same PHP execution mid-job) and expects an external supervisor to bring
   it back up
   ([laravel.com/docs/queues#timeouts](https://laravel.com/docs/queues)) -
-  Docker's restart policy is that supervisor here. Discovered live: the
-  mock service once simulated a "too slow" response (>8s), the worker
-  legitimately died, and without a restart policy it would have stayed
-  dead forever and silently stopped processing all future orders - a
-  classic "works on my machine until you hit that one edge case" bug.
+  Docker's restart policy is that supervisor here. Without it, a single
+  slow external-service response that trips the job timeout would kill
+  the worker and leave every future order permanently unprocessed.
 
 Quick trial run (swap in a seeded account's email/password - see `DatabaseSeeder`):
 
@@ -72,10 +70,10 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-127 tests, focused on: auth + registration, user CRUD/search, public
-event browsing, **selling the last ticket under concurrency**,
-**fiscalization is never sent twice** (including a regression test for
-the WithoutOverlapping lock that never expired - see "Fiscalization"
+127 tests, covering: auth + registration, user CRUD/search, public event
+browsing, **selling the last ticket under concurrency**, **fiscalization
+is never sent twice** (including a regression test for the
+`WithoutOverlapping` lock that never expired - see "Fiscalization"
 below), retry/backoff, **payment - the signature is actually verified**
 (a test that a tampered payload fails verification), **test cards**
 (success/declined/expired/cancelled, Luhn validation, a declined card
@@ -84,23 +82,24 @@ entity, OIB validation, order access via guest_token), **ticket
 number/barcode/scan** (code format, the email with tickets is queued, a
 ticket can be scanned exactly once - a second scan returns 409),
 **request/response logs** (recorded, errors flagged, password/card
-number never in plain text), admin panel and Swagger docs (Basic Auth),
-a profile that pulls data from modules, and a smoke test that UI pages
-render.
+number never in plain text), **user deletion is blocked while a module
+objects** (soft delete, see "Design decisions and trade-offs"), admin
+panel and Swagger docs (Basic Auth), a profile that pulls data from
+modules, and a smoke test that UI pages render.
 
-The UI (`public/assets/app.js`) deliberately has no automated tests of
-its own beyond that smoke test: it's a thin, stateless client over an
-already extensively tested API - the actual logic worth testing
-(concurrency, idempotency, retry) lives in the backend and is covered
-there. Testing the interactivity itself (clicks, modals) would need a
-headless browser (Dusk/Playwright), which is disproportionately heavy
-infrastructure for something that's just a manual test harness, not part
-of the graded deliverable.
+The UI (`public/assets/app.js`) has no automated tests of its own beyond
+that smoke test: it's a thin, stateless client over an already
+extensively tested API - the logic worth testing (concurrency,
+idempotency, retry) lives in the backend and is covered there. Testing
+the interactivity itself (clicks, modals) would need a headless browser
+(Dusk/Playwright), which is disproportionately heavy infrastructure for
+what is, here, a manual test harness rather than a product surface.
 
-## Architecture: how the core doesn't know the module exists
+## Architecture: core and module boundary
 
-This was the assignment's main requirement, so here's concretely where
-that shows up in the code:
+The dependency between the core and the Ticketing module runs in exactly
+one direction: the module may depend on core entities and services, the
+core never references the module. Concretely:
 
 1. **`routes/api.php`** (core) contains only `/login`, `/logout`, `/me`,
    `/users`. "Ticketing" or "events" are never mentioned anywhere. The
@@ -122,23 +121,23 @@ that shows up in the code:
    and register/run whatever they find. Adding a second, third, Nth
    module (e.g. Booking) means: a new folder `modules/Booking` with its
    own `ServiceProvider` and `module.php` - done, with zero changes in
-   `app/` or any shared config file. This is also mechanically proven in
+   `app/` or any shared config file. This is mechanically proven in
    `tests/Feature/ModuleDiscoveryTest.php` (fake modules are discovered
    from a temporary directory, enabled/disabled ones are separated out, a
-   folder without `module.php` is silently ignored). Also verified live
-   during development: a throwaway `modules/DemoBooking` with its own
-   route was dropped in, it immediately showed up in `route:list`, with
-   zero changes outside that folder - deleted after the check.
+   folder without `module.php` is silently ignored) - and can be checked
+   by hand just as easily: drop a throwaway module folder with its own
+   route into `modules/`, and it shows up in `route:list` immediately,
+   with no change anywhere outside that folder.
 
-   This used to be a single line in `config/modules.php` that had to be
-   added by hand for every module (a `use Modules\Ticketing\...` import
-   in the core's config file) - it worked for one module, but "however
-   many modules you want" meant touching that shared file every single
-   time. Discovery by convention removes that entirely.
+   This replaces what would otherwise be a line in a shared
+   `config/modules.php` that has to be added by hand for every module (a
+   `use Modules\Ticketing\...` import in the core's config file) - that
+   approach works for one module, but "however many modules" means
+   touching a shared file every time a module is added. Discovery by
+   convention removes that entirely.
 
-   Enabling/disabling still works the same way through an env variable,
-   just that the decision now lives in the module's own `module.php`,
-   not the core's config file. Verified live:
+   Enabling/disabling works through an env variable, with the decision
+   living in the module's own `module.php`, not the core's config file:
 
    ```bash
    docker compose run --rm -e TICKETING_MODULE_ENABLED=false app \
@@ -156,16 +155,16 @@ that shows up in the code:
    - `UserController::show()` only knows about the registry, never about
      `Modules\Ticketing\*` classes.
 
-4. **The `User -> Order` relation** wasn't added to `app/Models/User.php`
-   (that would be a change to the core). Instead, the module attaches it
-   from the outside in its own `boot()` via
+4. **The `User -> Order` relation** isn't defined in
+   `app/Models/User.php` (that would be a change to the core). Instead,
+   the module attaches it from the outside in its own `boot()` via
    `User::resolveRelationUsing('ticketingOrders', ...)` - the standard
    Laravel technique for extending someone else's model without touching
    its file.
 
 5. **The module's tables** are prefixed (`ticketing_events`,
    `ticketing_orders`, `ticketing_tickets`) and live in their own
-   migrations under `modules/Ticketing/Database/Migrations`. The only
+   migrations under `modules/Ticketing/Database/Migrations`. The
    dependency runs one way: the module has an FK on `users` (core), the
    core has no idea `ticketing_*` tables exist.
 
@@ -181,13 +180,13 @@ that shows up in the code:
      that objects returns a reason, surfaced as a 409, without the core
      ever knowing which module (or why) in its own code.
 
-   See "Assumptions and intentionally open questions" below for why this
-   exists (a cascade delete used to silently take fiscal records with it).
+   See "Design decisions and trade-offs" below for the reasoning (a
+   cascade delete used to be able to take fiscal records down with it).
 
-Adding the next module (e.g. Booking) means: a new folder
-`modules/Booking`, its own `ServiceProvider`, its own `module.php`. Zero
-changes in `app/`, and zero changes in any shared config file -
-`ModuleManifest` finds it on its own (see section 2 above).
+Adding the next module (e.g. Booking) means a new folder `modules/Booking`
+with its own `ServiceProvider` and `module.php` - zero changes in `app/`,
+and zero changes in any shared config file, since `ModuleManifest` finds
+it on its own (see point 2 above).
 
 ## Ticket sales: why you can't oversell
 
@@ -209,7 +208,7 @@ locking the database does internally for every UPDATE. When the second
 buyer's turn comes, their `WHERE` no longer passes, so they get 0
 affected rows and the transaction aborts with a `SoldOutException` (the
 API returns 409). The advantage over an explicit `lockForUpdate()`
-approach: no risk of deadlock/timeout under heavy load, the code is
+approach: no risk of deadlock/timeout under heavy load, and the code is
 shorter and easier to prove correct.
 
 ### Testing the concurrency guarantee
@@ -217,17 +216,16 @@ shorter and easier to prove correct.
 `tests/Feature/Ticketing/TicketPurchaseConcurrencyTest.php` tests this
 logic **sequentially** (two calls one after another when 1 ticket is
 left, then a check that `tickets_sold` is exactly 1, not 2). This is
-deliberate, not a way of dodging the problem: the PHPUnit process is
-single-threaded, and the SQLite in-memory database (which tests use for
-speed and isolation from Docker) doesn't support real parallel
-connections anyway. The sequential test correctly proves the **logic** is
-correct (check + decrement in a single query); a third test in the same
-file directly proves the **atomicity** itself is guaranteed by the
-database, by checking that the query returns 0 affected rows when there
-isn't enough capacity.
+deliberate: the PHPUnit process is single-threaded, and the SQLite
+in-memory database (used by tests for speed and isolation from Docker)
+doesn't support real parallel connections anyway. The sequential test
+proves the **logic** is correct (check + decrement in a single query); a
+third test in the same file directly proves the **atomicity** itself is
+guaranteed by the database, by checking that the query returns 0 affected
+rows when there isn't enough capacity.
 
-For actual proof under real parallelism (real MySQL, real HTTP, real
-OS-level concurrency), there's `scripts/concurrency-check.sh`:
+For proof under real parallelism (real MySQL, real HTTP, real OS-level
+concurrency), there's `scripts/concurrency-check.sh`:
 
 ```bash
 docker compose up -d
@@ -237,8 +235,8 @@ docker compose up -d
 The script creates an event with capacity 1 and fires 10 real concurrent
 HTTP requests (bash `&` + `wait`) at `POST /events/{id}/purchase`, then
 checks that exactly 1 succeeded (201) and that `tickets_sold` never
-exceeds capacity. Tested locally: **1 of 10 succeeds, 9 return 409,
-`tickets_sold=1`.**
+exceeds capacity. Running it locally against this implementation yields:
+**1 of 10 succeeds, 9 return 409, `tickets_sold=1`.**
 
 ## Public event browsing
 
@@ -256,16 +254,15 @@ checkout.
 
 ## Payment: a signed and verified transaction record
 
-The assignment only asks for payment to be simulated, but simulation
-here doesn't mean "set status=paid and done" - `SimulatedPaymentGateway`
-returns the same shape of data a real gateway/POS would: a
-`transaction_id`, a masked card, an amount, and an **HMAC-SHA256
-signature** over the whole payload. `PaymentVerifier` then independently
-recomputes that signature and compares it (`hash_equals`, timing-safe)
-before the order is trusted - the same pattern used in reality to verify
-signed webhooks (Stripe, PayPal) or POS receipts. Everything is stored in
-`ticketing_payments` (payload + signature + verification result), not
-just the final outcome.
+Payment is simulated, but simulation here doesn't mean "set status=paid
+and done" - `SimulatedPaymentGateway` returns the same shape of data a
+real gateway/POS would: a `transaction_id`, a masked card, an amount, and
+an **HMAC-SHA256 signature** over the whole payload. `PaymentVerifier`
+then independently recomputes that signature and compares it
+(`hash_equals`, timing-safe) before the order is trusted - the same
+pattern used in reality to verify signed webhooks (Stripe, PayPal) or POS
+receipts. Everything is stored in `ticketing_payments` (payload +
+signature + verification result), not just the final outcome.
 
 ```php
 // modules/Ticketing/Services/Payment/SimulatedPaymentGateway.php
@@ -276,12 +273,12 @@ $signature = hash_hmac('sha256', json_encode($payload), $secret);
 hash_equals(hash_hmac('sha256', json_encode($payload), $secret), $signature);
 ```
 
-Also tested that the verification actually catches something, not just
-that it exists
-(`PaymentTest::test_a_tampered_payload_fails_signature_verification`) -
-change the amount in the payload after signing and the check must fail.
+The verification is tested against an actual failure, not just its
+existence (`PaymentTest::test_a_tampered_payload_fails_signature_verification`)
+- the amount is changed in the payload after signing, and the check must
+fail.
 
-Swapping in a real gateway isn't even a binding that needs touching -
+Swapping in a real gateway doesn't require touching a binding -
 `config('ticketing.payment.gateway')` (env `TICKETING_PAYMENT_GATEWAY`,
 default `simulated`) goes through
 `Modules\Ticketing\Services\Payment\PaymentGatewayFactory`, which either
@@ -291,15 +288,14 @@ and resolves it through the container. Any class implementing
 `PaymentGatewayInterface` can be selected this way just by changing the
 env variable, without touching `PaymentGatewayFactory`,
 `TicketingServiceProvider`, `TicketPurchaseService`, or anything else in
-the module - all of it only knows about `PaymentGatewayInterface`, never
+the module - all of it only depends on `PaymentGatewayInterface`, never
 a concrete class. A new gateway's own credentials (API key, shop ID...)
 get their own `ticketing.payment.*` config and their own contextual
 binding in `TicketingServiceProvider::register()`, the same way
-`SimulatedPaymentGateway` gets its `$secret` today. Verified live during
-development: a throwaway class outside the map, selected purely via
-`TICKETING_PAYMENT_GATEWAY=Full\Class\Name`, immediately processed a
-real purchase - deleted after the check. Also mechanically proven in
-`tests/Feature/Ticketing/PaymentGatewaySwitchTest.php`.
+`SimulatedPaymentGateway` gets its `$secret` today - a class outside the
+map, selected purely via `TICKETING_PAYMENT_GATEWAY=Full\Class\Name`,
+processes a real purchase with no other change required. Mechanically
+proven in `tests/Feature/Ticketing/PaymentGatewaySwitchTest.php`.
 
 ## Payment as real pages (redirect flow) + checkout without an account
 
@@ -333,10 +329,10 @@ A guest still gets a CRM user behind the scenes
 in `OrderController::purchaseAsGuest()`) - the password is random and
 never revealed, so the guest can't log in with it
 (`GuestCheckoutTest::test_the_guest_purchase_creates_no_password...`).
-The core's "the user always stays the same" principle (from the original
-assignment) thus holds even for customers who never created an account -
-the same email on a second guest purchase reuses the same user, it
-doesn't create a duplicate.
+The principle that a given person always maps to the same CRM user holds
+even for customers who never created an account - the same email on a
+second guest purchase reuses the same user, it doesn't create a
+duplicate.
 
 A guest has no session to prove their order is theirs, so
 `POST /events/{id}/purchase-guest` also returns a `guest_token` (random,
@@ -380,12 +376,12 @@ declined/expired/cancelled card leaves no trace: the whole
 (ticket, order, payment record - nothing is created), tested in
 `TestCardTest::test_a_declined_card_reserves_no_ticket_and_creates_no_order`.
 
-Clicking "Cancel" on the 3D Secure screen (the customer actually backs
-out mid-authorization, not waiting on a test card) leads to the same
-cancel page with the reason "The customer closed the authorization
-window." - two things that both mean "the customer backed out," but one
-is a UI action and the other a predefined card outcome, so both are
-covered.
+Clicking "Cancel" on the 3D Secure screen (the customer backs out
+mid-authorization, rather than using one of the predefined test-card
+outcomes) leads to the same cancel page with the reason "The customer
+closed the authorization window." - two things that both mean "the
+customer backed out," one a UI action and the other a predefined card
+outcome, both covered.
 
 ## Fiscalization: asynchronous, idempotent, with a bounded number of attempts
 
@@ -406,9 +402,9 @@ levels (each guards against a different failure scenario):
 3. **A status check at the start of `handle()`** - the ultimate guard,
    independent of the queue: if the order is already `success`, we
    return immediately with no call to the external service at all. This
-   also catches the case where someone manually re-dispatches the job
-   (e.g. from `artisan tinker`), where the first two layers don't help
-   because it's no longer about concurrency but about a repeated call.
+   also covers the case where the job is manually re-dispatched (e.g.
+   from `artisan tinker`), where the first two layers don't help because
+   it's no longer about concurrency but about a repeated call.
 4. **The mock external service is itself idempotent** by `order_id`
    (`RandomFiscalizationClient` remembers the issued confirmation number
    in a cache) - even if everything above failed, the service would
@@ -425,12 +421,58 @@ The "slow response" case (`RandomFiscalizationClient` occasionally
 `sleep(3..12)` seconds) is covered by the `$job->timeout` property (from
 config, `request_timeout_seconds`) - if the call takes too long, the
 queue worker kills the attempt and it's treated as a normal failure that
-goes to retry. I saw this live through
-`docker compose logs queue-worker`: the first attempt FAILED (error), the
-second took 6s (slow response) then DONE (success), the order ended up
-with `fiscalization_status=success`, `attempts=2`.
+goes to retry. This is directly observable through
+`docker compose logs queue-worker`: a typical sequence shows the first
+attempt FAILED (error), the second taking 6s (slow response) then DONE
+(success), with the order ending up at `fiscalization_status=success`,
+`attempts=2`.
 
-## Load: when 10,000 people want to buy a ticket at once
+### Fiscalization 2.0 and what a production integration would need
+
+`FiscalizationClientInterface` and `RandomFiscalizationClient` model the
+*integration pattern* a real fiscalization client needs - async
+dispatch, retry with backoff, per-order idempotency, a confirmation
+number stored on the order - without implementing the actual Croatian
+fiscal protocol. The mock's `confirmationNumber` is a stand-in for a real
+**JIR**, generated locally rather than issued by the Tax Administration.
+
+A production implementation behind the same interface would need to:
+
+- Compute a **ZKI** (Zaštitni kod izdavatelja) client-side before every
+  submission: OIB + timestamp + invoice number + business-space and
+  device identifiers + total amount, signed with RSA-SHA1 using a
+  FINA-issued certificate, then MD5-hashed and hex-encoded.
+- Submit over signed SOAP/XML to the Tax Administration's Central
+  Information System (CIS) and receive back a **JIR**
+  (Jedinstveni identifikator računa), which - together with a QR code -
+  must appear on the receipt.
+- Respect a short response-time budget, with a defined offline fallback
+  ("rezervni način rada") for when CIS is unreachable.
+- Issue a **storno** as a new fiscal event with its own JIR/ZKI
+  referencing the original receipt, never as a retroactive edit of the
+  original - this is also why cancelling an already-fiscalized order
+  here only raises a warning rather than reversing anything (see "Design
+  decisions and trade-offs" below).
+- Honour the statutory retention period: the taxpayer keeps records for
+  6 years after the issuing year, and CIS itself retains submitted data
+  for 11 years.
+
+As of 1 January 2026 ("Fiskalizacija 2.0"), fiscalization of this kind is
+required for B2C sales **regardless of payment method** - a card-paid,
+non-cash sale (exactly this ticketing flow) is explicitly in scope, which
+closes what used to be a narrower cash-register-only requirement.
+Separately, B2B/B2G e-invoicing via *eRačun* became mandatory for VAT
+payers on the same date (extending to all businesses from 1 January
+2027) - that requirement governs invoices issued between businesses and
+doesn't apply to this consumer-facing ticket-sales flow.
+
+None of this changes the shape of the integration: a real client would
+implement `FiscalizationClientInterface` against the CIS SOAP endpoint
+with certificate-based signing, and the queued job, retry/backoff,
+idempotency guards, and status tracking around it stay exactly as they
+are.
+
+## Load: 10,000 concurrent purchase attempts
 
 ```bash
 docker compose up -d --scale queue-worker=6   # more processes for fiscalization
@@ -442,10 +484,10 @@ connections at the same instant - they all cycle a fixed number of
 "virtual users" through a large number of requests. The script does the
 same: `xargs -P 150` keeps 150 curl processes in flight at once until all
 10,000 requests against the same event (`Load Test Arena`, capacity
-5000) are done - that's a realistic and valid demonstration of "10,000
-customers," just as much as a literal instant spike would be.
+5000) are done - a realistic demonstration of a traffic spike at that
+scale.
 
-Actual result of one run:
+A typical run produces:
 
 ```
 201 (bought):            5000
@@ -456,33 +498,32 @@ tickets_sold now:        5000 / 5000
 PASS: no overselling, no bad responses...
 ```
 
-Two findings worth mentioning:
+Two findings worth calling out:
 
-1. **Nobody waited, nothing crashed the application, capacity was never
-   exceeded** - exactly what the assignment asks for. `docker compose
-   logs queue-worker` during the test shows 6 workers continuously
-   processing fiscalization in the background, occasionally restarting
-   themselves (expected - see the `$timeout` note below), with no effect
-   on purchasing.
+1. **No one waits, nothing crashes, capacity is never exceeded.**
+   `docker compose logs queue-worker` during the test shows multiple
+   workers continuously processing fiscalization in the background,
+   occasionally restarting themselves (expected - see the `$timeout`
+   note above), with no effect on purchasing.
 
-2. **~0.3% of requests were "dropped" at the TCP level** (`curl` exit
-   28/56 - connection reset/timeout) before they even reached Laravel - a
+2. **~0.3% of requests are "dropped" at the TCP level** (`curl` exit
+   28/56 - connection reset/timeout) before they even reach Laravel - a
    known limitation of `php artisan serve` (PHP's built-in dev server,
-   explicitly not meant for production traffic) under extreme load, even
-   with `PHP_CLI_SERVER_WORKERS=64`. A real deployment (php-fpm + nginx,
-   or Octane) doesn't have this ceiling. On one occasion a request was
-   **successfully processed** on the server (the ticket was reserved) but
-   the response was lost before the customer found out -
+   not meant for production traffic) under extreme load, even with
+   `PHP_CLI_SERVER_WORKERS=64`. A production deployment (php-fpm + nginx,
+   or Octane) doesn't have this ceiling. Occasionally a request is
+   **successfully processed** on the server (the ticket is reserved) but
+   the response is lost before the client sees it - in one run,
    `tickets_sold` increased by 5000 while `curl` recorded only 4999
-   successes out of 201. This isn't a bug in the purchase logic (the
-   database is still correct, capacity was never exceeded), but a real,
+   successes. This isn't a bug in the purchase logic (the database is
+   still correct, capacity is never exceeded), but a real,
    well-known distributed-systems problem: *a response can be lost even
-   when the operation succeeded*. That's why real payments always require
-   an **idempotency key** sent by the client - without it, a client that
-   doesn't get a response and resends the same request buys *another*
-   ticket instead of getting confirmation for the first one.
-   `POST /events/{id}/purchase` currently has no such mechanism - see
-   "What I'd do next."
+   when the operation succeeded*. That's why production "buy/pay"
+   endpoints require an **idempotency key** sent by the client - without
+   one, a client that doesn't get a response and retries the same
+   request buys *another* ticket instead of getting the first one
+   confirmed. `POST /events/{id}/purchase` currently has no such
+   mechanism - see "Possible next steps" below.
 
 ## Roles
 
@@ -496,7 +537,7 @@ directly):
 | `user` (default) | Nothing special - a plain CRM customer, only uses their own account via the API (can still view their own profile via `GET /users/{their own id}`). |
 | `support` | + Open the admin panel (Overview, Orders list, Logs) - view-only. Also the minimum to browse the full user list (`GET /users`) or view someone *else's* profile (`GET /users/{id}`) - the UI's "Users" tab stays hidden below this role, and doesn't even fetch the list. |
 | `operator` | + Do something on the admin panel: storno an order, resend fiscalization, scan a ticket at the door. |
-| `master` | + Create and delete users (`POST`/`DELETE /api/users`) and change someone else's role. The last master can neither be deleted nor demoted - see "Assumptions and intentionally open questions". |
+| `master` | + Create and delete users (`POST`/`DELETE /api/users`) and change someone else's role. The last master can neither be deleted nor demoted - see "Design decisions and trade-offs". |
 
 The admin panel is protected by HTTP Basic Auth that is **not checked
 against a shared password**, but against a real CRM user - email as the
@@ -511,8 +552,8 @@ works afterwards, also used on `auth:sanctum` routes like
 minimum.
 
 Swagger/API docs are **deliberately not part of this role system** - it's
-just reference documentation (read-only), not an operator surface where
-an action should be attributable to a specific person, so it's still one
+reference documentation (read-only), not an operator surface where an
+action needs to be attributable to a specific person, so it stays one
 shared HTTP Basic password (configurable via
 `SWAGGER_BASIC_USER` / `SWAGGER_BASIC_PASSWORD`,
 `App\Http\Middleware\EnsureSwaggerBasicAuth`), independent of CRM users
@@ -520,13 +561,12 @@ and their roles.
 
 Public self-registration (`POST /api/register`) **never** reads `role`
 from the request - the result is always a plain `user` role, regardless
-of what someone sends in the request body (tested:
+of what's sent in the request body (tested:
 `UserApiTest::test_self_registration_can_never_set_a_role`). The `role`
 field is present and optional on `POST /api/users` and
 `PUT /api/users/{user}` (only a master may handle it) - name/email/
-password remain the only required fields, same as before; `role` just
-adds the ability for a master to set it immediately, with a sensible
-default (`user`) when omitted.
+password remain the only required fields; `role` just adds the ability
+for a master to set it immediately, defaulting to `user` when omitted.
 
 Seeded accounts for manual testing - see `DatabaseSeeder` for the actual
 emails/passwords: one `master` role (opens everything) and one plain
@@ -564,17 +604,16 @@ for why):
     - **Storno** - returns the tickets to the pool
       (`AdminController::cancel()`); if the order was already
       successfully fiscalized, it shows a warning instead of pretending
-      it reversed the fiscal record (see the open question about a
-      storno receipt below - this doesn't solve it, it just doesn't hide
-      it).
+      it reversed the fiscal record (see "Design decisions and
+      trade-offs" below for how a real storno receipt would work - this
+      doesn't implement that, it just doesn't hide the gap).
     - **Resend** - manually re-dispatches
       `ReportOrderToFiscalizationJob`. Safe to click on any order,
       including an already-successful one: the idempotency guard inside
       `handle()` (the same one that generally prevents double reporting)
       is what prevents duplicate fiscalization, not the admin controller
-      - the register (the mock gateway + job) genuinely supports a safe
-      resend, this isn't a button that just happens not to break
-      anything.
+      - the mock gateway and job genuinely support a safe resend, this
+      isn't a button that just happens not to break anything.
   - **Logs** - every `/api/*` request/response, rows with an error
     (status ≥ 400) visually flagged red, an "errors only" filter, and a
     text search (`?q=...`) by request ID, path, IP, error message, or
@@ -628,19 +667,19 @@ for why):
     regex over content that's already HTML-escaped.
 
     An important detail about middleware ordering: `LogApiRequests` is
-    **prepended**, not appended, to the `api` group. Appended (as it
-    originally was), it would sit *inside* Laravel's own
-    `SubstituteBindings` middleware - so a 404 from a bad id in the route
-    (route model binding finds no record, thrown before any controller
-    even runs) or a 429 from throttling would pass through the pipeline
-    without this middleware ever seeing them, so they'd never get
-    logged. Prepended, `LogApiRequests` wraps the whole group and catches
-    the exception via `try { $next($request) } catch`, renders it
-    identically to how Laravel's default exception handler would
-    (`report()` + `render()` via
-    `Illuminate\Contracts\Debug\ExceptionHandler`), and only then logs the
-    result - the client gets a byte-for-byte identical response as
-    before, except now *every* request leaves a trace. Regression test:
+    **prepended**, not appended, to the `api` group. Appended, it would
+    sit *inside* Laravel's own `SubstituteBindings` middleware - so a 404
+    from a bad id in the route (route model binding finds no record,
+    thrown before any controller even runs) or a 429 from throttling
+    would pass through the pipeline without this middleware ever seeing
+    them, so they'd never get logged. Prepended, `LogApiRequests` wraps
+    the whole group and catches the exception via
+    `try { $next($request) } catch`, renders it identically to how
+    Laravel's default exception handler would (`report()` + `render()`
+    via `Illuminate\Contracts\Debug\ExceptionHandler`), and only then
+    logs the result - the client gets a byte-for-byte identical response
+    as it would otherwise, except now *every* request leaves a trace.
+    Regression test:
     `RequestLoggingTest::test_a_404_from_a_failed_route_model_binding_is_still_logged`.
 
 ## Tickets: ticket number, barcode, door check-in
@@ -662,15 +701,15 @@ already does this through its mailer manager (`config/mail.php`) - the
 `MAIL_MAILER` is currently `log`, `smtp`, or `ses`; it's the same
 principle as `PaymentGatewayFactory` above (one config/env value picks
 the implementation, the calling code only depends on the abstraction).
-So "no limitations": for a real SMTP relay (Mailtrap, Gmail, your own
-server) set `MAIL_MAILER=smtp` + `MAIL_HOST`/`MAIL_PORT`/`MAIL_USERNAME`/
+For a real SMTP relay (Mailtrap, Gmail, a self-hosted server) set
+`MAIL_MAILER=smtp` + `MAIL_HOST`/`MAIL_PORT`/`MAIL_USERNAME`/
 `MAIL_PASSWORD`; for AWS SES set `MAIL_MAILER=ses` +
 `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_DEFAULT_REGION`
-(`config/services.php` already has the `ses` block, `aws/aws-sdk-php` was
-added as a dependency specifically so the SES driver actually works, not
-just exists in config) - no other file is touched. Verified live: with
-fake AWS keys and `MAIL_MAILER=ses`/`smtp` the mailer is correctly built
-as `Illuminate\Mail\Transport\SesTransport` /
+(`config/services.php` already has the `ses` block, and `aws/aws-sdk-php`
+is a dependency specifically so the SES driver actually works, not just
+exists in config) - no other file needs to change. With fake AWS keys
+and `MAIL_MAILER=ses`/`smtp`, the mailer correctly resolves to
+`Illuminate\Mail\Transport\SesTransport` /
 `Symfony\...\EsmtpTransport` instead of the default `LogTransport`.
 
 The ticket number (`Modules\Ticketing\Services\TicketCodeGenerator`) is
@@ -678,7 +717,7 @@ The ticket number (`Modules\Ticketing\Services\TicketCodeGenerator`) is
 name transliterated and shortened, the year from the event's date, and
 the last part is 8 random characters (`random_int`, an alphabet without
 visually similar characters 0/O, 1/I/L - easier to read off a printed
-ticket). Deliberately NOT the ticket's row id or anything else
+ticket). Deliberately not the ticket's row id or anything else
 sequential: a number that increases by one (`...-000042`, then
 `...-000043`) reveals a pattern - anyone who sees one valid ticket can
 guess the next one. A random code makes that impossible. Tickets are
@@ -701,206 +740,195 @@ again - that's the only thing that actually makes a one-time ticket
 one-time (test:
 `TicketScanningTest::test_a_ticket_can_be_scanned_exactly_once`).
 
-## Assumptions and intentionally open questions
+## Design decisions and trade-offs
 
 **What happens to orders/tickets when the module is disabled?**
-Assumption: disabling only removes *functionality* (routes, the profile
-enricher), not *data*. Migrations aren't rolled back, tables and rows
-stay untouched in the database - they're just no longer reachable
-through the API while the module is disabled, and reappear as soon as
-the module is re-enabled. This matches how feature flags usually behave
-in business systems (hide, don't destroy), and matters for
-fiscal/accounting records that you shouldn't just delete anyway.
+Disabling only removes *functionality* (routes, the profile enricher),
+not *data*. Migrations aren't rolled back, tables and rows stay untouched
+in the database - they're just no longer reachable through the API while
+the module is disabled, and reappear as soon as the module is
+re-enabled. This matches how feature flags usually behave in business
+systems (hide, don't destroy), and matters for fiscal/accounting records
+that shouldn't be deleted just because a feature is toggled off.
 
-**What if an order is cancelled while the report to the external service
-is still in flight?**
-Cancellation isn't implemented (it wasn't asked for), but here's how I'd
-design it: `handle()` would, alongside the `fiscalization_status` check,
-also check whether the order was cancelled in the meantime, and skip the
-call if so. The harder case: if the external call is already in flight,
-or already succeeded before the cancellation was recorded, there's no
-point "pretending" the report wasn't sent - in real fiscalization
-(Croatian included) this is handled with a **storno receipt** as a
-separate, subsequent fiscal event, not by deleting the original record.
-I'd implement this as an additional job (`ReportStornoToFiscalizationJob`)
-dispatched when a cancellation happens after `fiscalization_status=success`.
+**Cancellation while a fiscalization report is in flight.**
+Order cancellation itself isn't implemented yet, but the design for it
+follows directly from how fiscalization already works: `handle()` would,
+alongside the existing `fiscalization_status` check, also check whether
+the order was cancelled in the meantime, and skip the call if so. The
+harder case is when the external call is already in flight, or already
+succeeded before the cancellation was recorded - at that point there's no
+point pretending the report wasn't sent. Real fiscalization (Croatian
+included, see "Fiscalization 2.0" above) handles this with a **storno
+receipt** as a separate, subsequent fiscal event, never by deleting the
+original record. The natural shape for this is an additional job
+(`ReportStornoToFiscalizationJob`) dispatched when a cancellation happens
+after `fiscalization_status=success` - which is exactly why the admin
+"Storno" action today shows a warning instead of reversing anything (see
+"Admin panel and API docs" above).
 
-**An additional question I noticed (and this one I fixed too):** the
-migrations for `ticketing_orders` and `ticketing_tickets` had
+**User deletion and cross-module data.** The migrations for
+`ticketing_orders` and `ticketing_tickets` originally had
 `cascadeOnDelete()` on `user_id`. Deleting a user from the CRM
-(`DELETE /api/users/{id}`) used to silently delete their orders/tickets in
-the module too - questionable given fiscal records generally carry a
-statutory retention period (see the fiscalization note below). Fixed with
-exactly the design noted here originally:
+(`DELETE /api/users/{id}`) would silently delete their orders/tickets in
+the module too - a problem given fiscal records carry a statutory
+retention period (see "Fiscalization 2.0" above). This is addressed with:
 
-- **`User` is soft-deleted** (`SoftDeletes`, a new `deleted_at` migration)
-  - the row, and everything referencing it, stays in place; a deleted
-  user just becomes unreachable (can't log in - excluded by Eloquent's
-  default soft-delete scope - and no longer shows up in the user list).
+- **`User` is soft-deleted** (`SoftDeletes`, a `deleted_at` column) - the
+  row, and everything referencing it, stays in place; a deleted user just
+  becomes unreachable (can't log in - excluded by Eloquent's default
+  soft-delete scope - and no longer shows up in the user list).
 - **`App\Modules\Contracts\UserDeletionGuard`** - the same SPI shape as
   `ProfileEnricher`, just "does anyone object?" instead of "does anyone
   have data to add?" - registered through a core
-  `UserDeletionGuardRegistry` the exact same way `TicketingProfileEnricher`
+  `UserDeletionGuardRegistry` the same way `TicketingProfileEnricher`
   registers itself, so the core still has zero knowledge that Ticketing
   (or any guard) exists. `UserController::destroy()` asks the registry
   before deleting; the first module that objects wins, returned as a 409
   with its own message.
 - **Ticketing implements it** (`TicketingUserDeletionGuard`): objects to
   deleting any user who has ever placed an order here, fiscalized or not
-  - simpler and safer than trying to distinguish the two, and it can only
-  ever turn a delete into "kept, hidden" instead of "gone", since the user
-  ends up soft-deleted either way once no module objects.
+  - simpler and safer than trying to distinguish the two, and it only
+  ever turns a delete into "kept, hidden" instead of "gone", since the
+  user ends up soft-deleted either way once no module objects.
 - **Defense in depth at the database level too:** both FKs changed from
   `cascadeOnDelete()` to `restrictOnDelete()`. Soft deletes mean the
   ON DELETE action should never fire in normal use, but a stray raw
   `DELETE`/`forceDelete()` now fails loudly at the database instead of
   quietly taking a fiscal record down with it.
 
-Tests: `UserApiTest::test_deleting_a_user_with_a_ticketing_order_is_blocked`,
-`test_deleting_a_user_without_any_ticketing_order_is_not_blocked_by_the_module`,
-`test_a_soft_deleted_user_can_no_longer_log_in`.
+  Tests: `UserApiTest::test_deleting_a_user_with_a_ticketing_order_is_blocked`,
+  `test_deleting_a_user_without_any_ticketing_order_is_not_blocked_by_the_module`,
+  `test_a_soft_deleted_user_can_no_longer_log_in`.
 
-**A second additional question I noticed (and this one I fixed, not just
-wrote down):** introducing roles opened up a "last master" problem - how
-does the very first master even get created (chicken-and-egg, since
-`POST /api/users` already requires a master), and what if the last
-master gets deleted or demoted? Verified live during development: before
-the fix, **any** logged-in user (including a plain customer) could
-delete the master account via `DELETE /api/users/{id}` - that route had
-no role check at all. Two fixes: `destroy()` is now Master-only (the
-same reason as creation - symmetric), and a check was added that the
-last master can neither be deleted nor demoted
-(`UserController::isLastMaster()`) - without it, the CRM could end up
-with no one allowed to create or promote users, with no way back short
-of a direct database edit. The first master still has to come from the
-seeder/migration (there's no "become the first admin" self-service flow
-- that's a deliberate decision, not an oversight: that flow would be a
-trivial privilege-escalation vector on an empty database).
+**The "last master" problem.** Introducing roles opens up a
+chicken-and-egg/single-point-of-failure question: how does the very
+first master even get created, given `POST /api/users` already requires
+a master, and what happens if the last master gets deleted or demoted?
+Two protections: `destroy()` and role changes are Master-only (the same
+reasoning as creation - symmetric), and a check
+(`UserController::isLastMaster()`) blocks deleting or demoting the last
+remaining master - without it, the CRM could end up with no one able to
+create or promote users, with no way back short of a direct database
+edit. The first master still has to come from the seeder/migration -
+there's deliberately no "become the first admin" self-service flow, since
+that would be a privilege-escalation vector on an empty database.
 
-## Follow-up best-practices review
+## Security and reliability hardening
 
-A pass through the project looking for typical oversights, not something
-the assignment itself asked for - two were found and fixed (not just
-written down):
+A few protections that aren't specific to any one feature above, each
+verifiable with its own regression test:
 
-1. **There was no rate limiting on `POST /login` and `POST /register`.**
-   Verified live before the fix: 10 wrong login attempts in a row, all
-   10 went through with no restriction at all - a classic brute-force/
-   credential-stuffing vector on a publicly reachable endpoint. Fixed
-   with `RateLimiter::for('login'/'register')` in `AppServiceProvider`
-   (5/min, `login` keyed by an email+IP pair - the same pattern Laravel
-   Fortify uses, so rotating IPs doesn't bypass the limit on one
-   account, and one bad actor on a shared IP doesn't block everyone
-   else). Tested:
-   `AuthTest::test_login_is_rate_limited_after_repeated_failures` and
-   the equivalent for registration; confirmed live - the 6th attempt
-   returns `429`.
-2. **An N+1 query in `AdminController::dashboard()`.** The loop fetched
-   paid orders separately for every event (`$event->orders()->get()`
-   inside a `map()`) instead of eager-loading them in one query. Fixed
-   with `Event::query()->with(['orders' => ...])`. A regression test
-   (`AdminTest::test_the_dashboard_does_not_run_a_query_per_event`)
-   counts the actual SQL queries for 3 versus 15 events and requires the
-   count to stay the same - not just that the page works, but that it
-   doesn't get slower as the database grows.
-3. **A timing side-channel in `EnsureBasicAdminAuth`.** It looked up the
-   user first and only called `Hash::check()` if one was found, so a
-   request for a nonexistent email returned in a few milliseconds while a
-   request for a real email always paid bcrypt's cost. Measured live:
-   unknown email ~10-140ms, a real account ~180ms, every time - enough to
-   reliably tell the two apart and enumerate which emails have CRM/admin
-   accounts without ever guessing a password. Fixed by always running
-   `Hash::check()` - against a fixed dummy bcrypt hash when no user
-   exists - so the cost, and the response time, is the same either way.
-   Verified live after the fix: both cases land at ~0.18-0.23s
-   consistently. A timing assertion itself would be flaky in CI, so the
-   regression test spies on the `Hash` facade instead, to assert the
-   check actually runs for a nonexistent email.
-4. **Any logged-in user - including a plain customer who'd just bought a
-   ticket - could browse the full CRM user list and anyone else's
-   profile**, both through the UI (the "Users" tab was only gated on
-   being logged in, not on role) and directly through the API
-   (`GET /users` and `GET /users/{id}` had no role check at all). Fixed
-   on both layers: `GET /users` now requires role `support`+;
-   `GET /users/{id}` lets anyone view their own profile (needed for "My
-   profile") but requires `support`+ to view someone else's; the "Users"
-   tab and its "+ New user" button are now hidden client-side for anyone
-   below the relevant role, and the app no longer fetches the user list
-   at all for a plain customer.
-5. **Built-in validation errors were in English while the rest of the
-   app is Croatian** (`APP_LOCALE` was `en` with no `lang/hr/` files) -
-   custom rules like the OIB/card-number checks already returned Croatian
-   messages, but anything using a stock Laravel rule ("required", "email",
-   "min", ...) silently fell back to English, right where a customer is
-   most likely to actually read an error. Added `lang/hr/validation.php`
-   (plus `auth.php`/`pagination.php` for completeness) and switched
-   `APP_LOCALE` to `hr` (fallback stays `en` for anything not translated).
-6. **A throttled request (`429`) leaked a full PHP stack trace and server
-   file paths into the JSON response**, plus the hardcoded English
-   "Too Many Attempts." - Laravel's default behaviour for
-   `ThrottleRequestsException` with `APP_DEBUG=true`, the normal local
-   setting. A `429` is routine, expected behavior, not a bug to debug, so
-   it's rendered the same way `AuthenticationException` already was
-   (`bootstrap/app.php`): a plain, Croatian, trace-free message.
-7. **A 404/405 on any `/api/*` route rendered as Laravel's full styled
-   HTML error page instead of JSON** - reported live: a plain `curl`/
-   Swagger UI "Try it out" request (both send `Accept: */*`, not
-   `application/json`) for a ticket code that doesn't exist. Laravel
-   decides whether a request "expects JSON" from the `Accept` header, not
-   from which route matched, so a client that doesn't send that exact
-   header got an HTML page back from a pure JSON API. Fixed the same way
-   as the other two exception types above: `NotFoundHttpException` and
+1. **Login and registration are rate-limited.**
+   `RateLimiter::for('login'/'register')` in `AppServiceProvider` allows
+   5 attempts/minute, with `login` keyed by an email+IP pair - the same
+   pattern Laravel Fortify uses, so rotating IPs doesn't bypass the limit
+   on one account, and one bad actor on a shared IP doesn't block
+   everyone else. Without this, a classic brute-force/credential-stuffing
+   attempt against a publicly reachable login endpoint goes entirely
+   unthrottled. Tests: `AuthTest::test_login_is_rate_limited_after_repeated_failures`
+   and the equivalent for registration - the 6th attempt returns `429`.
+2. **`AdminController::dashboard()` doesn't run a query per event.**
+   Paid orders are eager-loaded once (`Event::query()->with(['orders' => ...])`)
+   instead of being fetched separately inside a loop over events - an N+1
+   pattern that would make the page get slower as the database grows. A
+   regression test (`AdminTest::test_the_dashboard_does_not_run_a_query_per_event`)
+   counts the actual SQL queries for 3 versus 15 events and asserts the
+   count stays the same.
+3. **`EnsureBasicAdminAuth` runs at constant time regardless of whether
+   the email exists.** A lookup-then-check implementation (look up the
+   user, only call `Hash::check()` if found) responds in a few
+   milliseconds for an unknown email but always pays bcrypt's cost for a
+   real one - measurable at roughly 10-140ms versus a consistent ~180ms,
+   enough to enumerate which emails have CRM/admin accounts purely from
+   response time, without ever guessing a password. `Hash::check()` now
+   always runs - against a fixed dummy bcrypt hash when no user exists -
+   so the cost, and the response time, is the same either way (both
+   land around 0.18-0.23s). A timing assertion itself would be flaky in
+   CI, so the regression test spies on the `Hash` facade instead, to
+   assert the check actually runs for a nonexistent email.
+4. **Browsing the user list and viewing someone else's profile require
+   the `support` role**, not just being logged in. Enforced on both
+   layers: `GET /users` requires role `support`+; `GET /users/{id}` lets
+   anyone view their own profile (needed for "My profile") but requires
+   `support`+ to view someone else's; the "Users" tab and its "+ New
+   user" button are hidden client-side below the relevant role, and the
+   app never fetches the user list for a plain customer in the first
+   place.
+5. **Validation errors are in Croatian, matching the rest of the app.**
+   `lang/hr/validation.php` (plus `auth.php`/`pagination.php` for
+   completeness) covers every stock Laravel rule ("required", "email",
+   "min", ...) - custom rules like the OIB/card-number checks already
+   returned Croatian messages, but without this, anything using a stock
+   rule silently fell back to English, exactly where a customer is most
+   likely to read an error. `APP_LOCALE=hr` with `APP_FALLBACK_LOCALE=en`
+   for anything not yet translated.
+6. **A throttled request (`429`) returns a clean, Croatian message with
+   no debug information** - not Laravel's default behavior under
+   `APP_DEBUG=true` (the normal local setting), which includes a full PHP
+   stack trace and server file paths in the JSON response, plus a
+   hardcoded English "Too Many Attempts." A `429` is routine, expected
+   behavior, not something to debug, so it's rendered the same way
+   `AuthenticationException` already is (`bootstrap/app.php`).
+7. **Every `/api/*` route returns JSON for 404/405, regardless of the
+   `Accept` header.** Laravel decides whether a request "expects JSON"
+   from the `Accept` header, not from which route matched - a client
+   that sends a generic `Accept: */*` (a plain `curl` call, or Swagger
+   UI's "Try it out" button) would otherwise get Laravel's full styled
+   HTML error page back from a pure JSON API. `NotFoundHttpException` and
    `MethodNotAllowedHttpException` are rendered as clean JSON whenever
    `$request->is('api/*')`, regardless of `Accept` - everything else (the
-   admin panel, Swagger's own HTML page) keeps Laravel's normal behavior.
-   `ApiErrorHandlingTest` covers both the fixed and the explicitly-unfixed
-   case (a non-`/api` 404 still renders HTML, on purpose).
+   admin panel, Swagger's own HTML page) keeps the normal HTML behavior.
+   `ApiErrorHandlingTest` covers both the fixed case and the
+   deliberately-unchanged one (a non-`/api` 404 still renders HTML).
 
-## What I'd do next with more time
+## Possible next steps
 
-- **An idempotency key on `POST /events/{id}/purchase`** - discovered via
-  load testing (see above): the client would send an `Idempotency-Key`
+- **An idempotency key on `POST /events/{id}/purchase`** - the load test
+  above surfaces exactly why: the client would send an `Idempotency-Key`
   header, and the server would remember the result by that key (e.g. in
   Redis, with a short TTL) and, on a repeated request with the same key,
   return the identical response instead of buying a second ticket. This
   is the standard pattern for any "buy/pay" endpoint that needs to
-  survive lost responses, not just a niche edge case.
-- ~~A role/permission layer~~ - added (see "Roles" above: `user`/`support`/
-  `operator`/`master`, ranked, with no dependency on Spatie permissions
-  at all - just one enum + two middlewares). What I'd add with more
-  time: finer granulation within the core itself (currently any logged-in
-  user may CRUD any other user except changing a role - e.g. "only your
-  own profile" or "only a master may delete users" isn't implemented
-  because it wasn't explicitly asked for).
-- `UserDeletionGuard` as described above.
-- A storno/cancel flow for fiscalization as described above.
-- A real HTTP/payment client instead of `RandomFiscalizationClient`
-  (fiscalization is still just one binding) / `SimulatedPaymentGateway`
-  (payment is already a config/env change, see `PaymentGatewayFactory`
-  above) - the rest of the system doesn't change for either one.
-- Laravel Horizon instead of bare `queue:work` for queue
-  monitoring/metrics in production, and php-fpm+nginx instead of
-  `artisan serve` to also get rid of that ~0.3% TCP-drop ceiling from
-  the load test.
+  survive a lost response, not a niche edge case.
+- **Finer-grained permissions within the core itself.** The role system
+  (`user`/`support`/`operator`/`master`, ranked, no dependency on Spatie
+  permissions - just one enum and two middlewares) covers the module
+  boundary and the admin surfaces; a further step would be narrower
+  scoping inside the core, e.g. distinguishing "edit your own profile"
+  from "edit any user's name/email" more granularly than the current
+  support/master split.
+- **A storno/cancel flow for fiscalization**, as described in "Design
+  decisions and trade-offs" above.
+- **A real fiscalization client** implementing `FiscalizationClientInterface`
+  against the Tax Administration's CIS endpoint with certificate-based
+  ZKI signing (see "Fiscalization 2.0" above) in place of
+  `RandomFiscalizationClient` - and, separately, a real payment gateway in
+  place of `SimulatedPaymentGateway` (already a config/env change away,
+  see `PaymentGatewayFactory` above). Neither change touches the rest of
+  the system.
+- **Laravel Horizon** instead of bare `queue:work` for queue
+  monitoring/metrics in production, and **php-fpm + nginx** instead of
+  `artisan serve` to remove the ~0.3% TCP-drop ceiling seen in the load
+  test above.
 
 ## Technical notes
 
-- PHP 8.4 (the assignment asks for 8.3+), Laravel 12, MySQL 8.4, Redis
-  (queue + cache - needed for the atomic locks behind `ShouldBeUnique`/
-  `WithoutOverlapping`, the `database`/`file` cache driver doesn't
-  support that reliably).
+- PHP 8.4, Laravel 12, MySQL 8.4, Redis (queue + cache - needed for the
+  atomic locks behind `ShouldBeUnique`/`WithoutOverlapping`, since the
+  `database`/`file` cache driver doesn't support that reliably).
 - `composer.lock` was resolved with PHP 8.4, so the `symfony/*` packages
   require `>=8.4.1` - that's why the Docker image uses
   `php:8.4-cli-alpine`, not 8.3.
 - Tests (`phpunit.xml`) deliberately run on SQLite in-memory + sync
   queue, independent of Docker - they run fast and are isolated, while
-  the Docker environment (MySQL + Redis) stays the "source of truth" for
+  the Docker environment (MySQL + Redis) stays the source of truth for
   actual behavior under load (see `scripts/concurrency-check.sh`).
 - `darkaonline/l5-swagger` was added purely for API docs (see "Admin
   panel and API docs") - a pure dev tool, it doesn't touch `/api/*`
   behavior.
 - "Fer Projekti d.o.o." in the header/footer is a made-up name used
-  purely for this demo project's visual identity (local, non-public) -
-  no fake OIB/IBAN/company registration number was generated for that
-  company, because that would mean inventing official identifiers for a
-  named entity, which I avoid regardless of context.
+  purely for this project's visual identity (local, non-public) - no
+  fake OIB/IBAN/company registration number was generated for it,
+  since that would mean inventing official identifiers for a named
+  entity.
