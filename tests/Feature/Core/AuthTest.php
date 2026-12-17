@@ -127,4 +127,42 @@ class AuthTest extends TestCase
             'password' => 'password123',
         ])->assertStatus(429);
     }
+
+    public function test_being_rate_limited_returns_a_clean_message_with_no_debug_trace(): void
+    {
+        // Regression test: Laravel's default handler renders a throttled
+        // request as the hardcoded English "Too Many Attempts." plus a
+        // full stack trace and server file paths when APP_DEBUG=true (the
+        // normal local setting) - verified live before this fix. A 429 is
+        // routine, expected behavior, not a bug to debug, so it gets the
+        // same clean treatment as AuthenticationException (bootstrap/app.php).
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/login', ['email' => 'trace-test@example.com', 'password' => 'wrong']);
+        }
+
+        $response = $this->postJson('/api/login', ['email' => 'trace-test@example.com', 'password' => 'wrong']);
+
+        $response->assertStatus(429);
+        $response->assertJsonMissingPath('exception');
+        $response->assertJsonMissingPath('trace');
+        $response->assertJsonMissingPath('file');
+        $this->assertSame(['message'], array_keys($response->json()));
+    }
+
+    public function test_validation_errors_are_in_croatian_not_the_laravel_default_english(): void
+    {
+        // Regression test for APP_LOCALE: custom rules (OIB, card number)
+        // were already Croatian, but built-in rules like "required"/
+        // "email"/"min" silently default to English regardless of the
+        // rest of the app's language unless lang/hr/validation.php exists
+        // and APP_LOCALE is set to use it.
+        $response = $this->postJson('/api/register', [
+            'email' => 'not-an-email',
+            'password' => 'short',
+        ]);
+
+        $response->assertUnprocessable();
+        $this->assertStringContainsString('obavezno', $response->json('errors.name.0'));
+        $this->assertStringNotContainsString('field is required', $response->json('errors.name.0'));
+    }
 }

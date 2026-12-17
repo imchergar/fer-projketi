@@ -9,6 +9,13 @@
         ticketingAvailable: true,
     };
 
+    // Mirrors App\Enums\UserRole's ranking - a plain "user" shouldn't even
+    // see the admin-style Users tab, let alone fetch the list it shows.
+    const ROLE_RANK = { user: 0, support: 1, operator: 2, master: 3 };
+    function hasRole(minRole) {
+        return (ROLE_RANK[state.me?.role] ?? -1) >= ROLE_RANK[minRole];
+    }
+
     // ---------------------------------------------------------------------
     // API client
     // ---------------------------------------------------------------------
@@ -47,11 +54,16 @@
     }
 
     function messageFromPayload(payload) {
-        if (!payload) return 'Nešto je pošlo po zlu.';
+        if (!payload) return 'Nešto je pošlo po zlu. Pokušajte ponovno.';
         if (payload.errors) {
-            return Object.values(payload.errors).flat().join(' ');
+            // One line per field, not every message run together - several
+            // validation failures at once (e.g. a guest checkout missing
+            // both the company name and a valid OIB) read as a readable
+            // list instead of one long sentence.
+            const messages = Object.values(payload.errors).flat();
+            return messages.length > 1 ? messages.map((m) => `• ${m}`).join('\n') : messages[0];
         }
-        return payload.message || 'Nešto je pošlo po zlu.';
+        return payload.message || 'Nešto je pošlo po zlu. Pokušajte ponovno.';
     }
 
     // ---------------------------------------------------------------------
@@ -96,6 +108,13 @@
         nameEl.classList.toggle('hidden', !loggedIn);
         nameEl.textContent = loggedIn && state.me ? state.me.name : '';
         document.querySelectorAll('.auth-only').forEach((el) => el.classList.toggle('hidden', !loggedIn));
+        // Independent of .auth-only: a logged-in plain customer still
+        // shouldn't see operator-only controls (the Users tab, creating a
+        // user) - the API itself rejects these for anyone below the
+        // required role, this just keeps the UI from offering what it
+        // would refuse anyway.
+        document.querySelectorAll('.role-support').forEach((el) => el.classList.toggle('hidden', !loggedIn || !hasRole('support')));
+        document.querySelectorAll('.role-master').forEach((el) => el.classList.toggle('hidden', !loggedIn || !hasRole('master')));
     }
 
     async function boot() {
@@ -132,7 +151,10 @@
         if (path === '/') {
             detectTicketingModule();
             loadEvents();
-            if (state.token) { loadUsers(); loadProfile(); }
+            if (state.token) {
+                if (hasRole('support')) loadUsers();
+                loadProfile();
+            }
             return;
         }
 
@@ -175,7 +197,7 @@
                 state.me = res.data.user;
                 localStorage.setItem('token', state.token);
                 updateAuthUI();
-                loadUsers();
+                if (hasRole('support')) loadUsers();
                 loadProfile();
                 closeModal();
                 toast(`Dobrodošli, ${state.me.name}.`, 'success');

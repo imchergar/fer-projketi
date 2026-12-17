@@ -48,7 +48,7 @@
 <main id="homePage" class="container">
     <nav class="tabs">
         <button class="tab-btn active" data-tab="events">Događaji &amp; kupnja</button>
-        <button class="tab-btn auth-only hidden" data-tab="users">Korisnici</button>
+        <button class="tab-btn auth-only role-support hidden" data-tab="users">Korisnici</button>
         <button class="tab-btn auth-only hidden" data-tab="profile">Moj profil</button>
     </nav>
 
@@ -65,7 +65,7 @@
     <section id="tab-users" class="tab-panel">
         <div class="panel-head">
             <input id="userSearch" type="search" placeholder="Pretraži po imenu ili emailu…" class="input-search">
-            <button id="newUserBtn" class="btn btn-primary">+ Novi korisnik</button>
+            <button id="newUserBtn" class="btn btn-primary role-master hidden">+ Novi korisnik</button>
         </div>
         <div class="table-wrap">
             <table>

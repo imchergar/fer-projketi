@@ -27,6 +27,14 @@ class UserApiTest extends TestCase
         return $actor;
     }
 
+    private function authenticatedAsSupport(): User
+    {
+        $actor = User::factory()->support()->create();
+        $this->actingAs($actor, 'sanctum');
+
+        return $actor;
+    }
+
     public function test_it_creates_a_user(): void
     {
         $this->authenticatedAsMaster();
@@ -126,7 +134,7 @@ class UserApiTest extends TestCase
 
     public function test_it_searches_users_by_name_or_email(): void
     {
-        $this->authenticated();
+        $this->authenticatedAsSupport();
         User::factory()->create(['name' => 'Ivan Horvat', 'email' => 'ivan@example.com']);
         User::factory()->create(['name' => 'Marko Marić', 'email' => 'marko@example.com']);
 
@@ -195,7 +203,7 @@ class UserApiTest extends TestCase
 
     public function test_profile_includes_base_fields_and_an_empty_modules_object_with_no_orders(): void
     {
-        $this->authenticated();
+        $this->authenticatedAsSupport();
         $user = User::factory()->create();
 
         $response = $this->getJson("/api/users/{$user->id}");
@@ -203,5 +211,37 @@ class UserApiTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('data.email', $user->email)
             ->assertJsonPath('data.modules.ticketing.orders', []);
+    }
+
+    public function test_browsing_the_user_list_requires_the_support_role(): void
+    {
+        $this->authenticated(); // plain "user" role
+
+        $this->getJson('/api/users')->assertForbidden();
+    }
+
+    public function test_a_plain_user_can_view_their_own_profile(): void
+    {
+        $actor = $this->authenticated();
+
+        $this->getJson("/api/users/{$actor->id}")
+            ->assertOk()
+            ->assertJsonPath('data.email', $actor->email);
+    }
+
+    public function test_a_plain_user_cannot_view_someone_elses_profile(): void
+    {
+        $this->authenticated(); // plain "user" role
+        $other = User::factory()->create();
+
+        $this->getJson("/api/users/{$other->id}")->assertForbidden();
+    }
+
+    public function test_a_support_user_can_view_someone_elses_profile(): void
+    {
+        $this->authenticatedAsSupport();
+        $other = User::factory()->create();
+
+        $this->getJson("/api/users/{$other->id}")->assertOk();
     }
 }

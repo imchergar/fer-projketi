@@ -8,6 +8,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -62,5 +63,21 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->render(fn (AuthenticationException $e) => response()->json(
             ['message' => $e->getMessage()],
             401,
+        ));
+
+        // Without this, a throttled request (login/register - see
+        // RateLimiter::for() in AppServiceProvider) falls through to
+        // Laravel's default handler, which - with APP_DEBUG=true, the
+        // normal local setting - renders the hardcoded English "Too Many
+        // Attempts." plus a full stack trace and server file paths
+        // straight into the JSON response. Verified live before this fix.
+        // A 429 is routine, expected behavior, not a bug to debug, so it
+        // gets the same clean treatment as AuthenticationException above:
+        // a plain, Croatian, trace-free message, with Retry-After kept so
+        // a client still knows when to try again.
+        $exceptions->render(fn (ThrottleRequestsException $e) => response()->json(
+            ['message' => 'Previše pokušaja. Pokušajte ponovno kasnije.'],
+            429,
+            $e->getHeaders(),
         ));
     })->create();

@@ -72,7 +72,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-110 tests, focused on: auth + registration, user CRUD/search, public
+117 tests, focused on: auth + registration, user CRUD/search, public
 event browsing, **selling the last ticket under concurrency**,
 **fiscalization is never sent twice** (including a regression test for
 the WithoutOverlapping lock that never expired - see "Fiscalization"
@@ -478,8 +478,8 @@ directly):
 
 | Role | Can |
 |---|---|
-| `user` (default) | Nothing special - a plain CRM customer, only uses their own account via the API. |
-| `support` | + Open the admin panel (Overview, Orders list, Logs) - view-only. |
+| `user` (default) | Nothing special - a plain CRM customer, only uses their own account via the API (can still view their own profile via `GET /users/{their own id}`). |
+| `support` | + Open the admin panel (Overview, Orders list, Logs) - view-only. Also the minimum to browse the full user list (`GET /users`) or view someone *else's* profile (`GET /users/{id}`) - the UI's "Users" tab stays hidden below this role, and doesn't even fetch the list. |
 | `operator` | + Do something on the admin panel: storno an order, resend fiscalization, scan a ticket at the door. |
 | `master` | + Create and delete users (`POST`/`DELETE /api/users`) and change someone else's role. The last master can neither be deleted nor demoted - see "Assumptions and intentionally open questions". |
 
@@ -740,6 +740,45 @@ written down):
    counts the actual SQL queries for 3 versus 15 events and requires the
    count to stay the same - not just that the page works, but that it
    doesn't get slower as the database grows.
+3. **A timing side-channel in `EnsureBasicAdminAuth`.** It looked up the
+   user first and only called `Hash::check()` if one was found, so a
+   request for a nonexistent email returned in a few milliseconds while a
+   request for a real email always paid bcrypt's cost. Measured live:
+   unknown email ~10-140ms, a real account ~180ms, every time - enough to
+   reliably tell the two apart and enumerate which emails have CRM/admin
+   accounts without ever guessing a password. Fixed by always running
+   `Hash::check()` - against a fixed dummy bcrypt hash when no user
+   exists - so the cost, and the response time, is the same either way.
+   Verified live after the fix: both cases land at ~0.18-0.23s
+   consistently. A timing assertion itself would be flaky in CI, so the
+   regression test spies on the `Hash` facade instead, to assert the
+   check actually runs for a nonexistent email.
+4. **Any logged-in user - including a plain customer who'd just bought a
+   ticket - could browse the full CRM user list and anyone else's
+   profile**, both through the UI (the "Users" tab was only gated on
+   being logged in, not on role) and directly through the API
+   (`GET /users` and `GET /users/{id}` had no role check at all). Fixed
+   on both layers: `GET /users` now requires role `support`+;
+   `GET /users/{id}` lets anyone view their own profile (needed for "My
+   profile") but requires `support`+ to view someone else's; the "Users"
+   tab and its "+ New user" button are now hidden client-side for anyone
+   below the relevant role, and the app no longer fetches the user list
+   at all for a plain customer.
+5. **Built-in validation errors were in English while the rest of the
+   app is Croatian** (`APP_LOCALE` was `en` with no `lang/hr/` files) -
+   custom rules like the OIB/card-number checks already returned Croatian
+   messages, but anything using a stock Laravel rule ("required", "email",
+   "min", ...) silently fell back to English, right where a customer is
+   most likely to actually read an error. Added `lang/hr/validation.php`
+   (plus `auth.php`/`pagination.php` for completeness) and switched
+   `APP_LOCALE` to `hr` (fallback stays `en` for anything not translated).
+6. **A throttled request (`429`) leaked a full PHP stack trace and server
+   file paths into the JSON response**, plus the hardcoded English
+   "Too Many Attempts." - Laravel's default behaviour for
+   `ThrottleRequestsException` with `APP_DEBUG=true`, the normal local
+   setting. A `429` is routine, expected behavior, not a bug to debug, so
+   it's rendered the same way `AuthenticationException` already was
+   (`bootstrap/app.php`): a plain, Croatian, trace-free message.
 
 ## What I'd do next with more time
 

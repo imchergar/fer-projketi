@@ -83,7 +83,7 @@ class UserController extends Controller
         path: '/users/{user}',
         tags: ['Users'],
         security: [['sanctum' => []]],
-        description: "Profile: core's basic data + everything the enabled modules add (e.g. \"ticketing\" with orders/tickets).",
+        description: "Profile: core's basic data + everything the enabled modules add (e.g. \"ticketing\" with orders/tickets). Anyone may view their own profile; viewing someone else's requires role \"support\" or above.",
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         responses: [
             new OA\Response(response: 200, description: 'User profile + module data', content: new OA\JsonContent(
@@ -102,11 +102,20 @@ class UserController extends Controller
                     ],
                 )],
             )),
+            new OA\Response(response: 403, description: "Viewing someone else's profile without role \"support\" or above", content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 404, description: 'No such user', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
         ],
     )]
-    public function show(User $user, ProfileEnricherRegistry $registry)
+    public function show(Request $request, User $user, ProfileEnricherRegistry $registry)
     {
+        // Anyone may look at their own profile (that's just "my account"),
+        // but browsing someone else's - name, email, every module's data
+        // about them - is the same operator-level action as the Users
+        // list, so it needs the same minimum role.
+        if ($request->user()->id !== $user->id && ! $request->user()->hasRole(UserRole::Support)) {
+            return response()->json(['message' => 'Samo možete pogledati vlastiti profil.'], 403);
+        }
+
         return response()->json([
             'data' => [
                 ...(new UserResource($user))->resolve(),
