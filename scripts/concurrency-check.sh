@@ -23,10 +23,21 @@ TOKEN=$(curl -s -X POST "$BASE_URL/api/login" \
     -d '{"email":"demo@example.com","password":"password"}' | json "['data']['token']")
 
 echo "Creating a fresh event with capacity=1 ..."
-EVENT=$(curl -s -X POST "$BASE_URL/api/events" \
-    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Accept: application/json" \
-    -d '{"name":"Concurrency check","starts_at":"2030-01-01T00:00:00Z","price":10,"capacity":1}')
-EVENT_ID=$(echo "$EVENT" | json "['data']['id']")
+# Events can only be created in the admin panel by a master, so this submits
+# that form: fetch the CSRF token, post, read the new id from the message.
+ADMIN_AUTH="${ADMIN_AUTH:-master@example.com:password}"
+COOKIES=$(mktemp)
+trap 'rm -f "$COOKIES"' EXIT
+CSRF=$(curl -s -u "$ADMIN_AUTH" -c "$COOKIES" "$BASE_URL/admin/ticketing" \
+    | sed -n 's/.*name="_token" value="\([^"]*\)".*/\1/p' | head -1)
+EVENT_ID=$(curl -s -L -u "$ADMIN_AUTH" -b "$COOKIES" -c "$COOKIES" "$BASE_URL/admin/ticketing/events" \
+    --data-urlencode "_token=$CSRF" -d "name=Concurrency check" \
+    -d "starts_at=2030-01-01T00:00:00Z" -d "price=10" -d "capacity=1" \
+    | sed -n 's/.*Događaj #\([0-9]*\) .*/\1/p' | head -1)
+if [ -z "$EVENT_ID" ]; then
+    echo "FAIL: could not create an event through the admin panel (is the database seeded?)."
+    exit 1
+fi
 echo "Event #$EVENT_ID created with 1 ticket available."
 
 echo "Firing $BUYERS concurrent purchase requests ..."

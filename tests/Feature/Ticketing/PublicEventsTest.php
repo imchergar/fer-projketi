@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Ticketing;
 
+use App\Enums\UserRole;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Ticketing\Models\Event;
 use Tests\TestCase;
@@ -41,13 +43,17 @@ class PublicEventsTest extends TestCase
             ->assertUnauthorized();
     }
 
-    public function test_creating_an_event_still_requires_authentication(): void
+    public function test_events_cannot_be_created_through_the_api_even_by_a_master(): void
     {
-        $this->postJson('/api/events', [
+        $master = User::factory()->create(['role' => UserRole::Master]);
+
+        $this->actingAs($master, 'sanctum')->postJson('/api/events', [
             'name' => 'Should fail',
             'starts_at' => now()->addWeek()->toIso8601String(),
             'price' => 10,
             'capacity' => 10,
-        ])->assertUnauthorized();
+        ])->assertStatus(405);
+
+        $this->assertSame(0, Event::count());
     }
 }

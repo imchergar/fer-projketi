@@ -56,7 +56,6 @@
     <section id="tab-events" class="tab-panel active">
         <div class="panel-head">
             <h2>Događaji</h2>
-            <button id="newEventBtn" class="btn btn-primary auth-only hidden">+ Novi događaj</button>
         </div>
         <div id="eventsGrid" class="events-grid"></div>
     </section>

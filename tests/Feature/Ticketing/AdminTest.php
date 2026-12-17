@@ -147,6 +147,71 @@ class AdminTest extends TestCase
         $this->assertSame('ORIGINAL', $order->fresh()->fiscalization_confirmation_number);
     }
 
+    public function test_a_master_can_create_an_event(): void
+    {
+        $this->withServerVariables($this->basicAuthAs(UserRole::Master))
+            ->post('/admin/ticketing/events', $this->eventPayload())
+            ->assertRedirect('/admin/ticketing')
+            ->assertSessionHas('admin_status');
+
+        $this->assertDatabaseHas('ticketing_events', ['name' => 'Novi koncert', 'capacity' => 50]);
+    }
+
+    public function test_roles_below_master_cannot_create_an_event_or_see_the_form(): void
+    {
+        foreach ([UserRole::Support, UserRole::Operator] as $role) {
+            $auth = $this->basicAuthAs($role);
+
+            $this->withServerVariables($auth)
+                ->post('/admin/ticketing/events', $this->eventPayload())
+                ->assertForbidden();
+
+            $this->withServerVariables($auth)
+                ->get('/admin/ticketing')
+                ->assertOk()
+                ->assertDontSee('Novi događaj');
+        }
+
+        $this->withServerVariables($this->basicAuthAs(UserRole::Master))
+            ->get('/admin/ticketing')
+            ->assertSee('Novi događaj');
+
+        $this->assertSame(0, Event::count());
+    }
+
+    public function test_creating_an_event_requires_admin_auth_and_rejects_a_plain_user(): void
+    {
+        $this->post('/admin/ticketing/events', $this->eventPayload())->assertUnauthorized();
+
+        $this->withServerVariables($this->basicAuthAs(UserRole::User))
+            ->post('/admin/ticketing/events', $this->eventPayload())
+            ->assertUnauthorized();
+
+        $this->assertSame(0, Event::count());
+    }
+
+    public function test_an_event_in_the_past_is_rejected(): void
+    {
+        $this->withServerVariables($this->basicAuthAs(UserRole::Master))
+            ->post('/admin/ticketing/events', [...$this->eventPayload(), 'starts_at' => now()->subDay()->toIso8601String()])
+            ->assertSessionHasErrors('starts_at');
+
+        $this->assertSame(0, Event::count());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function eventPayload(): array
+    {
+        return [
+            'name' => 'Novi koncert',
+            'starts_at' => now()->addWeek()->toIso8601String(),
+            'price' => 10,
+            'capacity' => 50,
+        ];
+    }
+
     public function test_the_dashboard_does_not_run_a_query_per_event(): void
     {
         // Regression test: dashboard() used to call $event->orders()->get()

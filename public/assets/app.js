@@ -395,7 +395,7 @@
 
     function renderEvents(events) {
         if (!events.length) {
-            eventsGrid.innerHTML = `<p class="muted">Nema događaja. Dodaj jedan gumbom gore (potrebna prijava).</p>`;
+            eventsGrid.innerHTML = `<p class="muted">Trenutno nema događaja.</p>`;
             return;
         }
         eventsGrid.innerHTML = events.map((ev) => `
@@ -425,48 +425,6 @@
         const qty = parseInt(document.getElementById(`qty-${eventId}`).value, 10) || 1;
         window.location.href = `/placanje?event=${eventId}&quantity=${qty}`;
     });
-
-    document.getElementById('newEventBtn').addEventListener('click', openEventForm);
-
-    function openEventForm() {
-        openModal(`
-            <h2>Novi događaj</h2>
-            <form id="eventForm">
-                <label>Naziv<input name="name" required></label>
-                <label>Datum i vrijeme<input name="starts_at" type="datetime-local" required></label>
-                <label>Cijena (€)<input name="price" type="number" step="0.01" min="0" required></label>
-                <label>Kapacitet<input name="capacity" type="number" min="1" required></label>
-                <p class="error hidden" id="eventFormError"></p>
-                <div class="modal-actions">
-                    <button type="button" class="btn" id="eventFormCancel">Odustani</button>
-                    <button type="submit" class="btn btn-primary">Kreiraj</button>
-                </div>
-            </form>
-        `);
-        document.getElementById('eventFormCancel').addEventListener('click', closeModal);
-        document.getElementById('eventForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const form = new FormData(e.target);
-            try {
-                await api('/events', {
-                    method: 'POST',
-                    body: {
-                        name: form.get('name'),
-                        starts_at: new Date(form.get('starts_at')).toISOString(),
-                        price: parseFloat(form.get('price')),
-                        capacity: parseInt(form.get('capacity'), 10),
-                    },
-                });
-                closeModal();
-                toast('Događaj kreiran.', 'success');
-                loadEvents();
-            } catch (err) {
-                const el = document.getElementById('eventFormError');
-                el.textContent = err.message;
-                el.classList.remove('hidden');
-            }
-        });
-    }
 
     // ---------------------------------------------------------------------
     // Payment pages (/placanje, /placanje/uspjeh, /placanje/otkazano) -

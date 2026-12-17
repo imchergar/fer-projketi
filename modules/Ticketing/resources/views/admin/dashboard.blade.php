@@ -15,6 +15,8 @@
         .stat-card .num { font-size: 1.6rem; font-weight: 700; }
         .stat-card .label { font-size: 0.8rem; color: var(--muted); }
         .fisc-mini { display: flex; gap: 6px; flex-wrap: wrap; font-size: 0.75rem; }
+        .event-form summary { cursor: pointer; font-weight: 600; }
+        .event-form form { margin-top: 16px; max-width: 420px; }
     </style>
 </head>
 <body>
@@ -44,6 +46,39 @@
         <div class="stat-card"><div class="num" style="color:var(--danger)">{{ $overview->fiscalization_failed }}</div><div class="label">Neuspjelo (poremećaji)</div></div>
         <div class="stat-card"><div class="num">{{ $overview->avg_fiscalization_attempts }}</div><div class="label">Prosj. pokušaja/narudžbi</div></div>
     </div>
+
+    @if (request()->user()?->hasRole(\App\Enums\UserRole::Master))
+        <details class="card event-form" style="margin-bottom:24px" @if ($errors->any()) open @endif>
+            <summary>+ Novi događaj</summary>
+            <form id="eventForm" method="POST" action="{{ route('ticketing.admin.events.store') }}">
+                @csrf
+                <label>Naziv<input name="name" value="{{ old('name') }}" maxlength="255" required></label>
+                <label>Opis (nije obavezno)<input name="description" value="{{ old('description') }}"></label>
+                <label>Datum i vrijeme<input id="startsAtLocal" type="datetime-local" required></label>
+                <input id="startsAt" name="starts_at" type="hidden" value="{{ old('starts_at') }}">
+                <label>Cijena (€)<input name="price" type="number" step="0.01" min="0" value="{{ old('price') }}" required></label>
+                <label>Kapacitet<input name="capacity" type="number" min="1" value="{{ old('capacity') }}" required></label>
+                @if ($errors->any())
+                    <p class="error">{{ implode("\n", $errors->all()) }}</p>
+                @endif
+                <button type="submit" class="btn btn-primary">Kreiraj</button>
+            </form>
+        </details>
+        <script>
+            // The app stores UTC; the operator types local time.
+            (() => {
+                const local = document.getElementById('startsAtLocal');
+                const utc = document.getElementById('startsAt');
+                const previous = new Date(utc.value);
+                if (!isNaN(previous)) {
+                    local.value = new Date(previous - previous.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+                }
+                document.getElementById('eventForm').addEventListener('submit', () => {
+                    utc.value = new Date(local.value).toISOString();
+                });
+            })();
+        </script>
+    @endif
 
     <h2>Po događaju</h2>
     <div class="table-wrap">

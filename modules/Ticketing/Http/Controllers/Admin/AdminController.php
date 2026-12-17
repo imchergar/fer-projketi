@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Modules\Ticketing\Enums\FiscalizationStatus;
 use Modules\Ticketing\Enums\OrderStatus;
+use Modules\Ticketing\Http\Requests\StoreEventRequest;
 use Modules\Ticketing\Jobs\ReportOrderToFiscalizationJob;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Models\Order;
@@ -61,6 +62,18 @@ class AdminController extends Controller
         ];
 
         return view('ticketing::admin.dashboard', ['events' => $events, 'overview' => $overview]);
+    }
+
+    /**
+     * The only way to create an event - Master-only (routes/admin.php),
+     * there is no public API equivalent.
+     */
+    public function storeEvent(StoreEventRequest $request)
+    {
+        $event = Event::create($request->validated());
+
+        return redirect()->route('ticketing.admin.dashboard')
+            ->with('admin_status', "Događaj #{$event->id} \"{$event->name}\" je kreiran.");
     }
 
     public function orders(Request $request)

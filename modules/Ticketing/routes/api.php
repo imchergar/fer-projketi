@@ -15,9 +15,10 @@ use Modules\Ticketing\Http\Controllers\TicketController;
 // and a ticket's barcode image are all public. This is a module-level
 // choice, not a change to the core's "API requires login" rule: the core
 // itself (routes/api.php) is untouched and every core endpoint still
-// requires auth:sanctum. Managing events, the "my orders" list, and
-// scanning a ticket at the door still require login (the last one as an
-// operator, via admin.basic - see below).
+// requires auth:sanctum. The "my orders" list and scanning a ticket at the
+// door still require login (the latter as an operator, via admin.basic -
+// see below). Creating an event is deliberately not part of this API at
+// all: it's a Master-only action in the admin panel (routes/admin.php).
 Route::get('events', [EventController::class, 'index']);
 Route::get('events/{event}', [EventController::class, 'show']);
 Route::post('events/{event}/purchase-guest', [OrderController::class, 'purchaseAsGuest']);
@@ -25,7 +26,6 @@ Route::get('orders/{order}', [OrderController::class, 'show']);
 Route::get('tickets/{ticket:code}/barcode', [TicketController::class, 'barcode']);
 
 Route::middleware('auth:sanctum')->group(function () {
-    Route::post('events', [EventController::class, 'store']);
     Route::post('events/{event}/purchase', [OrderController::class, 'purchase']);
 
     Route::get('orders', [OrderController::class, 'index']);

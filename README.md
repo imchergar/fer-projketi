@@ -92,7 +92,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-128 tests, covering: auth + registration, user CRUD/search, public event
+132 tests, covering: auth + registration, user CRUD/search, public event
 browsing, **selling the last ticket under concurrency**, **fiscalization
 is never sent twice** (including a regression test for the
 `WithoutOverlapping` lock that never expired - see "Fiscalization"
@@ -254,7 +254,8 @@ docker compose up -d
 ./scripts/concurrency-check.sh http://localhost:8000 10
 ```
 
-The script creates an event with capacity 1 and fires 10 real concurrent
+The script creates an event with capacity 1 (through the admin form, as the
+seeded master - override with `ADMIN_AUTH=email:password`) and fires 10 real concurrent
 HTTP requests (bash `&` + `wait`) at `POST /events/{id}/purchase`, then
 checks that exactly 1 succeeded (201) and that `tickets_sold` never
 exceeds capacity. Running it locally against this implementation yields:
@@ -267,8 +268,10 @@ exceeds capacity. Running it locally against this implementation yields:
 on any real ticketing site. This is a module-level decision
 (`modules/Ticketing/routes/api.php`), not a change to the core's "API
 requires login" rule - `routes/api.php` (core) stays untouched and every
-core route still requires a token. Purchasing, creating an event, and
-everything around orders still requires login (`PublicEventsTest.php`).
+core route still requires a token. Purchasing with an
+account and the "my orders" list still require login
+(`PublicEventsTest.php`). Creating an event isn't in the API at all - only
+a `master` can do it, from the admin panel.
 
 The UI reflects this: the "Events" tab is visible even without logging
 in; clicking "Buy" without a token opens the login modal instead of
@@ -559,7 +562,7 @@ directly):
 | `user` (default) | Nothing special - a plain CRM customer, only uses their own account via the API (can still view their own profile via `GET /users/{their own id}`). |
 | `support` | + Open the admin panel (Overview, Orders list, Logs) - view-only. Also the minimum to browse the full user list (`GET /users`) or view someone *else's* profile (`GET /users/{id}`) - the UI's "Users" tab stays hidden below this role, and doesn't even fetch the list. |
 | `operator` | + Do something on the admin panel: storno an order, resend fiscalization, scan a ticket at the door. |
-| `master` | + Create and delete users (`POST`/`DELETE /api/users`) and change someone else's role. The last master can neither be deleted nor demoted - see "Design decisions and trade-offs". |
+| `master` | + Create and delete users (`POST`/`DELETE /api/users`) and change someone else's role, and create events in the admin panel. The last master can neither be deleted nor demoted - see "Design decisions and trade-offs". |
 
 The admin panel is protected by HTTP Basic Auth that is **not checked
 against a shared password**, but against a real CRM user - email as the
@@ -619,7 +622,9 @@ for why):
   no idea the module (or its admin panel) exists here either. Two pages:
   - **Overview** - revenue, tickets sold, and the breakdown of
     fiscalization status (successful/in progress/failed) per event and in
-    total - "how much trouble there's been" in a single view.
+    total - "how much trouble there's been" in a single view. A `master`
+    also gets the "Novi događaj" form here - the only way to create an
+    event (`AdminController::storeEvent()`, 403 for any lower role).
   - **Orders** - every order (filterable by event/fiscalization status),
     with two actions. Both buttons require `operator` or above - `support`
     can see the list, but can't click (403):

@@ -24,4 +24,13 @@ class StoreEventRequest extends FormRequest
             'capacity' => ['required', 'integer', 'min:1'],
         ];
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public function attributes(): array
+    {
+        // The shared translation for "name" means a person's name.
+        return ['name' => 'naziv'];
+    }
 }
