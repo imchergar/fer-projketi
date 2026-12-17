@@ -23,14 +23,16 @@ docker compose exec app php artisan db:seed
   API does.
 - API: `http://localhost:8000/api`
 - API documentation (Swagger/OpenAPI): `http://localhost:8000/api/documentation`
-  - Basic Auth: `admin` / `admin` (one shared password, configurable via
-    `SWAGGER_BASIC_USER` / `SWAGGER_BASIC_PASSWORD`) - see "Roles" and
+  - Basic Auth: one shared password, configurable via
+    `SWAGGER_BASIC_USER` / `SWAGGER_BASIC_PASSWORD` - see "Roles" and
     "Admin panel and API docs" below.
 - Admin panel (Ticketing module): `http://localhost:8000/admin/ticketing` -
-  Basic Auth against a **real CRM user**: `master@example.com` /
-  `password` (seeded). Three tabs: Overview (metrics), Orders (storno/resend
-  fiscalization), Logs (every API request/response, errors in red).
-- Demo user (plain role, no admin access): `demo@example.com` / `password`
+  Basic Auth against a **real CRM user** with role `support` or above
+  (seeded by `DatabaseSeeder` - see that file for the account). Three
+  tabs: Overview (metrics), Orders (storno/resend fiscalization), Logs
+  (every API request/response, errors in red).
+- A plain-role demo user (no admin access) is also seeded - see
+  `DatabaseSeeder` for the account.
 - `docker compose up` brings up: `app` (migrates then serves on :8000),
   `queue-worker` (processes fiscalization), `mysql`, `redis`. The
   host-facing MySQL/Redis ports are deliberately `3307`/`6380`
@@ -48,13 +50,13 @@ docker compose exec app php artisan db:seed
   dead forever and silently stopped processing all future orders - a
   classic "works on my machine until you hit that one edge case" bug.
 
-Quick trial run:
+Quick trial run (swap in a seeded account's email/password - see `DatabaseSeeder`):
 
 ```bash
 curl -s localhost:8000/api/events   # public, no token
 
 TOKEN=$(curl -s -X POST localhost:8000/api/login -H 'Content-Type: application/json' \
-  -d '{"email":"demo@example.com","password":"password"}' | jq -r .data.token)
+  -d '{"email":"<seeded-email>","password":"<seeded-password>"}' | jq -r .data.token)
 
 curl -s -X POST localhost:8000/api/events/2/purchase -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"quantity":2}'
@@ -496,7 +498,7 @@ minimum.
 Swagger/API docs are **deliberately not part of this role system** - it's
 just reference documentation (read-only), not an operator surface where
 an action should be attributable to a specific person, so it's still one
-shared HTTP Basic password (`admin`/`admin` by default, changed via
+shared HTTP Basic password (configurable via
 `SWAGGER_BASIC_USER` / `SWAGGER_BASIC_PASSWORD`,
 `App\Http\Middleware\EnsureSwaggerBasicAuth`), independent of CRM users
 and their roles.
@@ -511,10 +513,9 @@ password remain the only required fields, same as before; `role` just
 adds the ability for a master to set it immediately, with a sensible
 default (`user`) when omitted.
 
-Seeded accounts for manual testing: `master@example.com` / `password`
-(role `master`, opens everything) and `demo@example.com` / `password`
-(plain `user` role - deliberately can't get through the admin Basic Auth,
-see
+Seeded accounts for manual testing - see `DatabaseSeeder` for the actual
+emails/passwords: one `master` role (opens everything) and one plain
+`user` role (deliberately can't get through the admin Basic Auth, see
 `AdminTest::test_admin_dashboard_rejects_a_plain_customer_even_with_the_right_password`).
 
 ## Admin panel and API docs
@@ -526,7 +527,7 @@ for why):
 - **`/api/documentation`** - Swagger UI generated from `#[OA\...]`
   attributes on the controllers (`darkaonline/l5-swagger`). The raw spec
   (`/docs`) is equally protected - the API surface isn't publicly
-  published. One shared password (`admin`/`admin` by default,
+  published. One shared password (configurable via
   `SWAGGER_BASIC_USER` / `SWAGGER_BASIC_PASSWORD`), not a CRM user - the
   documentation is a read-only reference, it doesn't need an action to be
   attributable to a specific person.
