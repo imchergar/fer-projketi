@@ -1,5 +1,6 @@
 <?php
 
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -125,6 +126,37 @@ return [
 
         'emergency' => [
             'path' => storage_path('logs/laravel.log'),
+        ],
+
+        // Used by App\Http\Middleware\LogApiRequests - deliberately plain
+        // daily log files, not a database table. A busy server logging
+        // every API request as a DB row (full request+response bodies
+        // included) would turn that table into the single fastest-growing
+        // table in the database and a write-contention point on every
+        // single request; a log file just grows on disk and rotates
+        // itself (see "days" below) without the database ever noticing.
+        // One JSON object per line (JsonFormatter), so the admin "Logovi"
+        // view (App\Services\ApiLogReader) can read a day's file back a
+        // line at a time without loading the whole thing into memory.
+        'api_requests' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/api-requests.log'),
+            'level' => 'debug',
+            'days' => env('LOG_API_REQUESTS_DAYS', 30),
+            'formatter' => JsonFormatter::class,
+        ],
+
+        // Same mechanism, separate file: payment attempts (purchase /
+        // purchase-guest) are split out of the general API log so an
+        // operator looking for "what happened with this charge" isn't
+        // scrolling through every /api/events or /api/users call from the
+        // same day to find it.
+        'payments' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/payments.log'),
+            'level' => 'debug',
+            'days' => env('LOG_PAYMENTS_DAYS', 30),
+            'formatter' => JsonFormatter::class,
         ],
 
     ],

@@ -2,7 +2,6 @@
 
 namespace App\Http\Middleware;
 
-use App\Models\RequestLog;
 use Closure;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Http\Request;
@@ -13,7 +12,13 @@ use Throwable;
 
 /**
  * Records every API request/response for the admin "Logovi" view (see
- * Ticketing's AdminController::logs(), which reads this core-owned table).
+ * Ticketing's AdminController::logs(), via App\Services\ApiLogReader).
+ * Writes to plain daily log files (config/logging.php: "api_requests" and
+ * "payments" channels), not a database table - a busy server logging
+ * every request as a DB row (full bodies included) turns that table into
+ * the single fastest-growing, most write-contended table in the whole
+ * database; a log file just grows on disk and rotates itself instead.
+ *
  * Prepended (not appended) to the "api" middleware group (bootstrap/app.php)
  * so it wraps the whole group, binding substitution and rate limiting
  * included - appended, it used to sit INSIDE Laravel's own
@@ -24,12 +29,20 @@ use Throwable;
  * traffic and aren't logged here.
  *
  * Logging failures must never break the actual request - wrapped so a
- * full `request_logs` table or DB hiccup degrades to a log line, not a 500
- * for the customer.
+ * full disk or a permissions hiccup degrades to a warning, not a 500 for
+ * the customer.
  */
 class LogApiRequests
 {
     private const REDACTED_FIELDS = ['password', 'password_confirmation', 'card_number', 'card_cvv'];
+
+    /**
+     * Any path containing this is a payment attempt (both
+     * /events/{id}/purchase and /events/{id}/purchase-guest match) and
+     * goes to its own log file instead of the general one - see
+     * config/logging.php's "payments" channel.
+     */
+    private const PAYMENT_PATH_MARKER = '/purchase';
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -75,11 +88,18 @@ class LogApiRequests
     private function record(Request $request, Response $response, string $requestId, float $durationMs): void
     {
         $status = $response->getStatusCode();
+        $path = '/'.ltrim($request->path(), '/');
 
-        RequestLog::create([
+        $channel = str_contains($path, self::PAYMENT_PATH_MARKER) ? 'payments' : 'api_requests';
+
+        // One JSON object per line (JsonFormatter on both channels, see
+        // config/logging.php) - this exact field set is what
+        // App\Services\ApiLogReader expects back out when the admin
+        // "Logovi" view reads a day's file.
+        Log::channel($channel)->info('api_request', [
             'request_id' => $requestId,
             'method' => $request->method(),
-            'path' => '/'.ltrim($request->path(), '/'),
+            'path' => $path,
             'status_code' => $status,
             'duration_ms' => (int) round($durationMs),
             'ip_address' => $request->ip(),
@@ -87,7 +107,7 @@ class LogApiRequests
             'request_body' => $this->redact($request->except(['_token'])),
             'response_body' => $this->fullBody($response),
             'error_message' => $status >= 400 ? $this->errorMessage($response) : null,
-            'created_at' => now(),
+            'created_at' => now()->toIso8601String(),
         ]);
     }
 

@@ -72,7 +72,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-121 tests, focused on: auth + registration, user CRUD/search, public
+124 tests, focused on: auth + registration, user CRUD/search, public
 event browsing, **selling the last ticket under concurrency**,
 **fiscalization is never sent twice** (including a regression test for
 the WithoutOverlapping lock that never expired - see "Fiscalization"
@@ -561,17 +561,42 @@ for why):
       resend, this isn't a button that just happens not to break
       anything.
   - **Logs** - every `/api/*` request/response, rows with an error
-    (status ≥ 400) visually flagged red, a "errors only" filter, and a
+    (status ≥ 400) visually flagged red, an "errors only" filter, and a
     text search (`?q=...`) by request ID, path, IP, error message, or
     anything inside the request/response body content itself. Written by
     `App\Http\Middleware\LogApiRequests` - a **core** middleware (applied
     to the whole `api` group in `bootstrap/app.php`, not Ticketing
     specifically), so it captures any future module's traffic without
-    that module having to do anything. The admin tab just reads that
-    (core) `App\Models\RequestLog` - a module is allowed to depend on a
-    core model (the same direction as `Order` → `User`), the core still
-    doesn't know Ticketing (or its admin panel) exists. Passwords and
-    card number/CVV are never stored in plain text
+    that module having to do anything.
+
+    **Not a database table.** A busy server logging every request as a DB
+    row (full bodies included) turns that table into the single
+    fastest-growing, most write-contended table in the database. Instead
+    `LogApiRequests` writes one JSON object per line to a plain daily log
+    file (`config/logging.php`'s `api_requests` channel, Monolog's
+    `daily` driver + `JsonFormatter` - automatic date-based rotation,
+    `storage/logs/api-requests-2026-12-17.log` and so on), which just
+    grows on disk and ages itself out (`LOG_API_REQUESTS_DAYS`, default
+    30) without the database ever noticing. Payment attempts
+    (`purchase`/`purchase-guest`) are split into their own `payments`
+    channel/file, so looking for "what happened with this charge" isn't a
+    search through every `/api/events` call from the same day.
+
+    The admin tab reads these files back through `App\Services\ApiLogReader`
+    - a module depending on a core service, the same direction as `Order`
+    → `User`; the core still has no idea Ticketing (or its admin panel)
+    exists. The view lets an operator pick **which day** to look at (and
+    which channel - general or payments), and the reader is built so a
+    huge day's file can't take the server down reading it back: it streams
+    the file one line at a time (`fopen`/`fgets`, never `file()` or
+    `file_get_contents()`, which would load the whole file into memory at
+    once), keeps only a bounded sliding window of the most recent matches
+    in memory, and gives up after a fixed number of lines scanned
+    (surfaced in the UI as "search results may be truncated, narrow your
+    query") rather than scanning a multi-gigabyte file to the end. Same
+    reasoning as not using the database for this in the first place -
+    bound the worst case up front instead of hoping it never comes up.
+    Passwords and card number/CVV are never stored in plain text
     (`LogApiRequests::redact()`) - tested in
     `RequestLoggingTest::test_password_and_card_fields_are_never_stored_in_plain_text`.
 

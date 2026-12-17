@@ -3,7 +3,7 @@
 namespace Modules\Ticketing\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\RequestLog;
+use App\Services\ApiLogReader;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Modules\Ticketing\Enums\FiscalizationStatus;
@@ -81,37 +81,43 @@ class AdminController extends Controller
     }
 
     /**
-     * All API request/response traffic, newest first - RequestLog is a
-     * core model (App\Models\RequestLog, written by the core's
-     * LogApiRequests middleware on every /api/* call, not just Ticketing's)
-     * - this tab just reads it. A module depending on a core model is the
-     * normal direction (same as Order -> User); the core still has no idea
-     * this admin view, or Ticketing itself, exists.
+     * All API request/response traffic for one day, newest first - read
+     * straight from the core's daily log files (App\Services\ApiLogReader,
+     * written by App\Http\Middleware\LogApiRequests on every /api/* call,
+     * not just Ticketing's), never a database table. A module reading a
+     * core service is the normal direction (same as Order -> User); the
+     * core still has no idea this admin view, or Ticketing itself, exists.
      *
-     * `q` searches across the request id, path, IP, error message, and the
-     * raw request/response bodies - whatever an operator remembers about a
+     * `channel` picks which file: the general API log, or the separate
+     * payments log (config/logging.php). `date` picks which day's file -
+     * defaults to today. `q` searches across the request id, path, IP,
+     * error message, and the raw request/response bodies all at once
+     * (they're one JSON line) - whatever an operator remembers about a
      * call (an order id, an email, a code) is more likely to be in one of
      * those than in the path alone.
      */
-    public function logs(Request $request)
+    public function logs(Request $request, ApiLogReader $reader)
     {
+        $channel = $request->query('channel') === 'payments' ? 'payments' : 'api_requests';
+        $date = $request->query('date') ?: now()->format('Y-m-d');
         $search = trim((string) $request->query('q'));
+        $page = max(1, (int) $request->query('page', 1));
 
-        $logs = RequestLog::query()
-            ->when($request->boolean('errors_only'), fn ($q) => $q->where('status_code', '>=', 400))
-            ->when($search !== '', fn ($q) => $q->where(function ($q) use ($search) {
-                $q->where('path', 'like', "%{$search}%")
-                    ->orWhere('request_id', 'like', "%{$search}%")
-                    ->orWhere('ip_address', 'like', "%{$search}%")
-                    ->orWhere('error_message', 'like', "%{$search}%")
-                    ->orWhere('request_body', 'like', "%{$search}%")
-                    ->orWhere('response_body', 'like', "%{$search}%");
-            }))
-            ->latest('id')
-            ->paginate(50)
-            ->withQueryString();
+        $result = $reader->read(
+            channel: $channel,
+            date: $date,
+            search: $search !== '' ? $search : null,
+            errorsOnly: $request->boolean('errors_only'),
+            page: $page,
+        );
 
-        return view('ticketing::admin.logs', ['logs' => $logs, 'search' => $search]);
+        return view('ticketing::admin.logs', [
+            'result' => $result,
+            'channel' => $channel,
+            'date' => $date,
+            'search' => $search,
+            'availableDates' => $reader->availableDates($channel),
+        ]);
     }
 
     /**
