@@ -101,8 +101,16 @@ services:
     # Default max_connections (151) is too low once 64 app workers plus the
     # queue worker are all opening their own DB connection under load.
     command: --max-connections=500
+    # "-h localhost" would connect over the Unix socket instead of TCP -
+    # that still succeeds against the disposable, socket-only "temporary
+    # server" (port 0) the entrypoint script briefly runs for
+    # initialization before the real, TCP-listening server starts, so the
+    # container could be marked healthy a couple of seconds early. app's
+    # depends_on then proceeds, and its migrate (over TCP, DB_HOST=mysql)
+    # fails because nothing is listening on 3306 yet. "-h 127.0.0.1"
+    # forces TCP, so this can only ever succeed against the real server.
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-proot"]
       interval: 5s
       timeout: 5s
       retries: 10

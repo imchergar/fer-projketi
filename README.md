@@ -49,6 +49,17 @@ docker compose exec app php artisan db:seed
     both share the same bind-mounted `.env`, and `app` is the one that
     generates `APP_KEY` into it; without that ordering, both containers
     would race to generate it independently and corrupt the file.
+  - On a completely fresh `mysql-data` volume, the official MySQL image's
+    entrypoint briefly runs a disposable, socket-only "temporary server"
+    (no TCP listener at all) to perform first-time initialization before
+    starting the real one. The healthcheck pings `-h 127.0.0.1`, not
+    `-h localhost` - the latter connects over the Unix socket for that
+    literal hostname, which the temporary server still answers, so the
+    container could be marked healthy a couple of seconds before anything
+    is actually listening on port 3306. `app`'s `depends_on` would then
+    proceed and its migration (which connects over TCP) would fail. Forcing
+    TCP in the healthcheck means it can only ever succeed against the real
+    server.
 - Every service has `restart: unless-stopped`. This isn't cosmetic:
   Laravel deliberately **kills the entire `queue:work` process** when a
   job exceeds its `$timeout` (it can't safely interrupt and resume the
