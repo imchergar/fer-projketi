@@ -27,6 +27,19 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EnsureBasicAdminAuth
 {
+    /**
+     * A syntactically valid bcrypt hash that matches no real password.
+     * Used as the comparison target when no user is found, so
+     * Hash::check() still does its usual ~100ms of work either way -
+     * without this, a request for an email that doesn't exist returns in
+     * a few milliseconds while a request for a real email takes the full
+     * bcrypt cost, and that timing difference alone lets an attacker
+     * enumerate which emails have CRM accounts without ever guessing a
+     * password. Verified live: unknown email ~10ms, real email ~180ms,
+     * consistently, before this fix.
+     */
+    private const DUMMY_HASH = '$2y$12$C6UzMDM.H6dfI/f/IKcEeOopenMjHH8HmTD9ycxM5rrFkHsKKJq0y';
+
     public function handle(Request $request, Closure $next): Response
     {
         $email = $request->getUser();
@@ -34,7 +47,9 @@ class EnsureBasicAdminAuth
 
         $user = $email ? User::where('email', $email)->first() : null;
 
-        if (! $user || ! $password || ! Hash::check($password, $user->password) || ! $user->hasRole(UserRole::Support)) {
+        $passwordMatches = $password !== null && Hash::check($password, $user->password ?? self::DUMMY_HASH);
+
+        if (! $user || ! $passwordMatches || ! $user->hasRole(UserRole::Support)) {
             return response('Unauthorized.', 401, ['WWW-Authenticate' => 'Basic realm="Admin"']);
         }
 

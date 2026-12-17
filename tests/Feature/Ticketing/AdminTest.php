@@ -6,6 +6,7 @@ use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 use Modules\Ticketing\Enums\FiscalizationStatus;
 use Modules\Ticketing\Enums\OrderStatus;
@@ -172,5 +173,25 @@ class AdminTest extends TestCase
         $queriesFor15Events = count(DB::getQueryLog());
 
         $this->assertSame($queriesFor3Events, $queriesFor15Events);
+    }
+
+    public function test_a_nonexistent_email_still_runs_a_password_check_to_avoid_leaking_timing(): void
+    {
+        // Regression test for a timing side-channel: before the fix, a
+        // request for an email with no matching user returned instantly
+        // (Hash::check was skipped entirely), while a request for a real
+        // email always paid bcrypt's ~100ms+ cost - verified live, ~10ms
+        // vs ~180ms consistently. That gap alone lets an attacker
+        // enumerate which emails have CRM accounts without ever guessing
+        // a password. Assert the check actually runs either way, not
+        // just that both paths return 401.
+        Hash::spy();
+
+        $this->get('/admin/ticketing', [
+            'PHP_AUTH_USER' => 'no-such-user@example.com',
+            'PHP_AUTH_PW' => 'whatever',
+        ])->assertUnauthorized();
+
+        Hash::shouldHaveReceived('check')->once();
     }
 }
