@@ -9,6 +9,9 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -80,4 +83,31 @@ return Application::configure(basePath: dirname(__DIR__))
             429,
             $e->getHeaders(),
         ));
+
+        // The same "renders as a full HTML page instead of JSON" problem
+        // as AuthenticationException/ThrottleRequestsException above, for
+        // 404/405 - Laravel decides whether a request "expects JSON" by
+        // inspecting the Accept header (application/json or an XHR
+        // header), not by which route matched. A client that sends
+        // `Accept: */*` (e.g. Swagger's own "Try it out", or plain curl
+        // without an explicit header) gets Laravel's styled HTML error
+        // page for a 404 on a ticket code or event id that doesn't exist
+        // - reproduced live with exactly that request. Every route this
+        // app serves under /api is JSON-only, so force it here instead of
+        // relying on what the caller happened to send.
+        $exceptions->render(function (NotFoundHttpException $e, Request $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            return response()->json(['message' => 'Traženi resurs nije pronađen.'], 404);
+        });
+
+        $exceptions->render(function (MethodNotAllowedHttpException $e, Request $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            return response()->json(['message' => 'Ova metoda nije dopuštena za ovu rutu.'], 405);
+        });
     })->create();

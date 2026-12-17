@@ -72,7 +72,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-117 tests, focused on: auth + registration, user CRUD/search, public
+121 tests, focused on: auth + registration, user CRUD/search, public
 event browsing, **selling the last ticket under concurrency**,
 **fiscalization is never sent twice** (including a regression test for
 the WithoutOverlapping lock that never expired - see "Fiscalization"
@@ -779,6 +779,19 @@ written down):
    setting. A `429` is routine, expected behavior, not a bug to debug, so
    it's rendered the same way `AuthenticationException` already was
    (`bootstrap/app.php`): a plain, Croatian, trace-free message.
+7. **A 404/405 on any `/api/*` route rendered as Laravel's full styled
+   HTML error page instead of JSON** - reported live: a plain `curl`/
+   Swagger UI "Try it out" request (both send `Accept: */*`, not
+   `application/json`) for a ticket code that doesn't exist. Laravel
+   decides whether a request "expects JSON" from the `Accept` header, not
+   from which route matched, so a client that doesn't send that exact
+   header got an HTML page back from a pure JSON API. Fixed the same way
+   as the other two exception types above: `NotFoundHttpException` and
+   `MethodNotAllowedHttpException` are rendered as clean JSON whenever
+   `$request->is('api/*')`, regardless of `Accept` - everything else (the
+   admin panel, Swagger's own HTML page) keeps Laravel's normal behavior.
+   `ApiErrorHandlingTest` covers both the fixed and the explicitly-unfixed
+   case (a non-`/api` 404 still renders HTML, on purpose).
 
 ## What I'd do next with more time
 
