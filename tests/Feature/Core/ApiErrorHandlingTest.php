@@ -2,8 +2,11 @@
 
 namespace Tests\Feature\Core;
 
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Modules\Ticketing\Models\Event;
+use Modules\Ticketing\Services\TicketPurchaseService;
 use Tests\TestCase;
 
 /**
@@ -68,5 +71,32 @@ class ApiErrorHandlingTest extends TestCase
 
         $response->assertStatus(404);
         $response->assertHeader('Content-Type', 'text/html; charset=UTF-8');
+    }
+
+    public function test_a_plain_abort_on_an_api_route_does_not_leak_a_stack_trace(): void
+    {
+        // OrderController::show()'s abort_unless(..., 403, '...') is a
+        // generic Symfony HttpException with no renderer of its own -
+        // only the 404/405/429 cases above had one. Without the catch-all
+        // in bootstrap/app.php, this falls through to Laravel's default
+        // handler, which - with APP_DEBUG=true - puts the full exception
+        // class, file, line, and stack trace straight into the response.
+        Queue::fake();
+
+        $owner = User::factory()->create();
+        $event = Event::factory()->create(['capacity' => 10]);
+        $order = app(TicketPurchaseService::class)
+            ->purchase($owner, $event, 1);
+
+        $otherUser = User::factory()->create();
+
+        $response = $this->actingAs($otherUser, 'sanctum')
+            ->getJson("/api/orders/{$order->id}");
+
+        $response->assertStatus(403);
+        $response->assertExactJson(['message' => 'Nemate pravo pregleda ove narudžbe.']);
+        $response->assertJsonMissingPath('exception');
+        $response->assertJsonMissingPath('trace');
+        $response->assertJsonMissingPath('file');
     }
 }

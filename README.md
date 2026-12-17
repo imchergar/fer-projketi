@@ -10,7 +10,7 @@ be slow or unreliable.
 ## Running it
 
 ```bash
-cp .env.example .env     # already done in the repo, but just in case
+cp .env.example .env     # .env is gitignored, so this is needed on a fresh clone
 docker compose up -d --build
 docker compose exec app php artisan db:seed
 ```
@@ -33,11 +33,22 @@ docker compose exec app php artisan db:seed
   (every API request/response, errors in red).
 - A plain-role demo user (no admin access) is also seeded - see
   `DatabaseSeeder` for the account.
-- `docker compose up` brings up: `app` (migrates then serves on :8000),
-  `queue-worker` (processes fiscalization), `mysql`, `redis`. The
+- `docker compose up` brings up: `app` (generates `APP_KEY` if `.env`
+  doesn't have one yet, migrates, then serves on :8000), `queue-worker`
+  (processes fiscalization), `mysql`, `redis`. The
   host-facing MySQL/Redis ports are deliberately `3307`/`6380`
   (configurable via `FORWARD_DB_PORT` / `FORWARD_REDIS_PORT`) since
   `3306`/`6379` are often already taken locally.
+  - `vendor/` is gitignored and not present on a fresh clone, so it has
+    to come from inside the image (built by the Dockerfile's own
+    `composer install`), not from the host - `docker-compose.yml` mounts
+    it as its own named volume specifically so the top-level
+    `.:/var/www/html` bind mount (needed so locally-edited PHP files take
+    effect without rebuilding the image) doesn't shadow it.
+  - `queue-worker` waits for `app` to report healthy before starting -
+    both share the same bind-mounted `.env`, and `app` is the one that
+    generates `APP_KEY` into it; without that ordering, both containers
+    would race to generate it independently and corrupt the file.
 - Every service has `restart: unless-stopped`. This isn't cosmetic:
   Laravel deliberately **kills the entire `queue:work` process** when a
   job exceeds its `$timeout` (it can't safely interrupt and resume the
@@ -70,7 +81,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-127 tests, covering: auth + registration, user CRUD/search, public event
+128 tests, covering: auth + registration, user CRUD/search, public event
 browsing, **selling the last ticket under concurrency**, **fiscalization
 is never sent twice** (including a regression test for the
 `WithoutOverlapping` lock that never expired - see "Fiscalization"
@@ -881,6 +892,19 @@ verifiable with its own regression test:
    admin panel, Swagger's own HTML page) keeps the normal HTML behavior.
    `ApiErrorHandlingTest` covers both the fixed case and the
    deliberately-unchanged one (a non-`/api` 404 still renders HTML).
+8. **A plain `abort()` on an API route no longer leaks a stack trace
+   either.** `OrderController::show()`'s `abort_unless(..., 403, '...')`
+   raises a generic `HttpException`, which - unlike the specific
+   `AuthenticationException`/`ThrottleRequestsException`/
+   `NotFoundHttpException`/`MethodNotAllowedHttpException` cases above -
+   had no renderer of its own, so it fell through to Laravel's default
+   handler and, with `APP_DEBUG=true`, put the full exception class,
+   file, line, and stack trace into the JSON response. `bootstrap/app.php`
+   now has a catch-all `HttpException` renderer, registered after the
+   more specific 404/405 handlers so those still take priority, that
+   returns a clean `{"message": ...}` for any other status code raised
+   this way - a safety net for this call site and any future one.
+   `ApiErrorHandlingTest::test_a_plain_abort_on_an_api_route_does_not_leak_a_stack_trace`.
 
 ## Possible next steps
 

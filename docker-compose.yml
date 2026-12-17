@@ -12,17 +12,42 @@ services:
       # real concurrency to be a meaningful demonstration rather than a
       # queue of one. This is a dev-server knob only; a real deployment
       # would run php-fpm + nginx instead, which doesn't need this at all.
+      # Requires --no-reload on the serve command below - without it,
+      # ServeCommand silently ignores this entirely and falls back to a
+      # single process (with a warning in the logs), since the two
+      # features are mutually exclusive in Laravel's dev server.
       - PHP_CLI_SERVER_WORKERS=64
     volumes:
       - .:/var/www/html
+      # The bind mount above replaces the whole /var/www/html the
+      # Dockerfile built, vendor/ (gitignored, not on the host after a
+      # fresh clone) included - this named volume is a more specific
+      # mount path that wins over it, so the image's own composer-installed
+      # vendor/ survives. Without it the container has no autoloader at
+      # all until someone runs `composer install` on the host first.
+      - vendor-data:/var/www/html/vendor
     depends_on:
       mysql:
         condition: service_healthy
       redis:
         condition: service_started
     command: >
-      sh -c "php artisan migrate --force &&
-             php artisan serve --host=0.0.0.0 --port=8000"
+      sh -c "grep -qE '^APP_KEY=.+' .env || php artisan key:generate --force &&
+             php artisan migrate --force &&
+             php artisan serve --host=0.0.0.0 --port=8000 --no-reload"
+    # Confirms the server is actually accepting connections - which only
+    # happens after key:generate + migrate above succeed. queue-worker
+    # waits on this (see its own depends_on below) specifically so the two
+    # containers never race to write APP_KEY into the same shared,
+    # bind-mounted .env file at once - that race is real, not theoretical:
+    # two concurrent `key:generate --force` calls landed their writes on
+    # the same line and corrupted it into "base64:xxx=base64:yyy=", which
+    # the encrypter then rejected as an invalid key length on every request.
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 8000) ? 0 : 1);"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   # Separate process so a stuck/slow fiscalization call never blocks HTTP
   # traffic - this is what actually makes the purchase endpoint non-blocking.
@@ -42,11 +67,19 @@ services:
       - REDIS_HOST=redis
     volumes:
       - .:/var/www/html
+      # Same reasoning as the app service's identical line above.
+      - vendor-data:/var/www/html/vendor
     depends_on:
       mysql:
         condition: service_healthy
       redis:
         condition: service_started
+      # Not for queue:work itself (it doesn't need APP_KEY to process
+      # jobs) - purely so this container never runs key:generate
+      # concurrently with the app service's. See the healthcheck comment
+      # on the app service above for what that race actually did.
+      app:
+        condition: service_healthy
     # No --tries flag: ReportOrderToFiscalizationJob defines its own $tries
     # and backoff() from config/ticketing.php, which take precedence anyway.
     command: php artisan queue:work --max-time=3600
@@ -82,3 +115,4 @@ services:
 
 volumes:
   mysql-data:
+  vendor-data:

@@ -68,7 +68,7 @@ class OrderController extends Controller
         $isOwner = $user && $order->user_id === $user->id;
         $hasGuestToken = $order->guest_token && hash_equals($order->guest_token, (string) $request->query('guest_token'));
 
-        abort_unless($isOwner || $hasGuestToken, 403);
+        abort_unless($isOwner || $hasGuestToken, 403, 'Nemate pravo pregleda ove narudžbe.');
 
         return new OrderResource($order->load(['tickets', 'payment']));
     }

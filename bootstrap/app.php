@@ -10,6 +10,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -109,5 +110,25 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             return response()->json(['message' => 'Ova metoda nije dopuštena za ovu rutu.'], 405);
+        });
+
+        // Catch-all for any other abort()/abort_unless()/abort_if() call -
+        // e.g. OrderController::show()'s abort_unless(..., 403, '...').
+        // Registered last (and type-hinted on the common base class) so
+        // the two more specific handlers above still take the 404/405
+        // cases first; this only ever runs for a status code neither of
+        // them cover. Without it, a plain abort(403) with no handler of
+        // its own falls through to Laravel's default behaviour, which -
+        // with APP_DEBUG=true - renders a full stack trace and server
+        // file paths straight into the JSON response, the exact leak
+        // already fixed above for 404/405/429 specifically.
+        $exceptions->render(function (HttpException $e, Request $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            return response()->json([
+                'message' => $e->getMessage() !== '' ? $e->getMessage() : 'Zahtjev nije moguće obraditi.',
+            ], $e->getStatusCode());
         });
     })->create();
