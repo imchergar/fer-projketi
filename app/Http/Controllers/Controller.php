@@ -7,7 +7,7 @@ use OpenApi\Attributes as OA;
 #[OA\Info(
     version: '1.0.0',
     title: 'CRM Ticketing API',
-    description: "Jezgra CRM-a (korisnici) + modul Ulaznice. Dobivanje tokena: POST /api/login, pa 'Authorize' gore desno s 'Bearer <token>'.",
+    description: "CRM core (users) + Ticketing module. Getting a token: POST /api/login, then 'Authorize' top right with 'Bearer <token>'.",
 )]
 #[OA\Server(url: '/api')]
 #[OA\SecurityScheme(
@@ -16,11 +16,11 @@ use OpenApi\Attributes as OA;
     scheme: 'bearer',
     bearerFormat: 'Sanctum personal access token',
 )]
-#[OA\Tag(name: 'Auth', description: 'Prijava i sesija')]
-#[OA\Tag(name: 'Korisnici', description: 'Jezgra CRM-a - korisnici')]
-#[OA\Tag(name: 'Događaji', description: 'Modul Ulaznice - javni pregled i upravljanje događajima')]
-#[OA\Tag(name: 'Narudžbe', description: 'Modul Ulaznice - kupnja i status narudžbi')]
-#[OA\Tag(name: 'Ulaznice', description: 'Modul Ulaznice - barkod i provjera na ulazu')]
+#[OA\Tag(name: 'Auth', description: 'Login and session')]
+#[OA\Tag(name: 'Users', description: 'CRM core - users')]
+#[OA\Tag(name: 'Events', description: 'Ticketing module - public browsing and event management')]
+#[OA\Tag(name: 'Orders', description: 'Ticketing module - purchasing and order status')]
+#[OA\Tag(name: 'Tickets', description: 'Ticketing module - barcode and door check-in')]
 // Shared response shapes, referenced from every controller below as
 // `ref: '#/components/schemas/...'` - defined once here so a resource's
 // actual field list (UserResource, OrderResource, ...) only has to be kept
@@ -91,8 +91,8 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'card_last4', type: 'string', example: '4242'),
         new OA\Property(property: 'amount', type: 'number', format: 'float', example: 36.00),
         new OA\Property(property: 'currency', type: 'string', example: 'EUR'),
-        new OA\Property(property: 'signature', type: 'string', description: 'HMAC-SHA256 potpis odgovora gatewaya'),
-        new OA\Property(property: 'verified', type: 'boolean', description: 'Rezultat neovisne provjere potpisa'),
+        new OA\Property(property: 'signature', type: 'string', description: "HMAC-SHA256 signature over the gateway's response"),
+        new OA\Property(property: 'verified', type: 'boolean', description: 'Result of the independent signature check'),
     ],
 )]
 #[OA\Schema(
@@ -109,7 +109,7 @@ use OpenApi\Attributes as OA;
     schema: 'Buyer',
     type: 'object',
     nullable: true,
-    description: 'Prisutno samo na narudžbama bez prijave (gost).',
+    description: 'Only present on orders placed without logging in (guest checkout).',
     properties: [
         new OA\Property(property: 'type', type: 'string', enum: ['individual', 'business']),
         new OA\Property(property: 'first_name', type: 'string'),
@@ -134,7 +134,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'payment', ref: '#/components/schemas/Payment'),
         new OA\Property(property: 'tickets', type: 'array', items: new OA\Items(ref: '#/components/schemas/Ticket')),
         new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
-        new OA\Property(property: 'guest_token', type: 'string', nullable: true, description: 'Prisutno samo na gost-narudžbama - jedini način da gost kasnije opet otvori ovu potvrdu (vidi GET /orders/{order}?guest_token=...).'),
+        new OA\Property(property: 'guest_token', type: 'string', nullable: true, description: 'Only present on guest orders - the only way a guest can reopen this confirmation later (see GET /orders/{order}?guest_token=...).'),
         new OA\Property(property: 'buyer', ref: '#/components/schemas/Buyer'),
     ],
 )]
@@ -143,7 +143,7 @@ use OpenApi\Attributes as OA;
     type: 'object',
     properties: [
         new OA\Property(property: 'message', type: 'string', example: 'The email field is required.'),
-        new OA\Property(property: 'errors', type: 'object', example: ['email' => ['The email field is required.']], description: 'Jedan ključ po polju koje nije prošlo validaciju, vrijednost je lista poruka za to polje.'),
+        new OA\Property(property: 'errors', type: 'object', example: ['email' => ['The email field is required.']], description: 'One key per field that failed validation, value is a list of messages for that field.'),
     ],
 )]
 #[OA\Schema(

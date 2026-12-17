@@ -23,10 +23,10 @@ class OrderController extends Controller
 {
     #[OA\Get(
         path: '/orders',
-        tags: ['Narudžbe'],
+        tags: ['Orders'],
         security: [['sanctum' => []]],
-        description: 'Narudžbe prijavljenog korisnika.',
-        responses: [new OA\Response(response: 200, description: 'Stranicirana lista narudžbi (uključuje ulaznice i plaćanje)', content: new OA\JsonContent(properties: [
+        description: "The logged-in user's orders.",
+        responses: [new OA\Response(response: 200, description: 'Paginated list of orders (includes tickets and payment)', content: new OA\JsonContent(properties: [
             new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/Order')),
             new OA\Property(property: 'links', ref: '#/components/schemas/PaginationLinks'),
             new OA\Property(property: 'meta', ref: '#/components/schemas/PaginationMeta'),
@@ -45,18 +45,18 @@ class OrderController extends Controller
 
     #[OA\Get(
         path: '/orders/{order}',
-        tags: ['Narudžbe'],
-        description: 'Vlasnik (prijavljen, Bearer token) ili gost koji u query stringu šalje svoj guest_token (vidi POST /events/{event}/purchase-guest).',
+        tags: ['Orders'],
+        description: 'The owner (logged in, Bearer token) or a guest sending their guest_token in the query string (see POST /events/{event}/purchase-guest).',
         parameters: [
             new OA\Parameter(name: 'order', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
             new OA\Parameter(name: 'guest_token', in: 'query', schema: new OA\Schema(type: 'string')),
         ],
         responses: [
-            new OA\Response(response: 200, description: 'Detalji narudžbe', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'Order details', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')],
             )),
-            new OA\Response(response: 403, description: 'Nije vlasnik i guest_token se ne poklapa', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 404, description: 'Nepostojeća narudžba', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 403, description: "Not the owner, and guest_token doesn't match", content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 404, description: 'No such order', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
         ],
     )]
     public function show(Request $request, Order $order)
@@ -75,31 +75,31 @@ class OrderController extends Controller
 
     #[OA\Post(
         path: '/events/{event}/purchase',
-        tags: ['Narudžbe'],
+        tags: ['Orders'],
         security: [['sanctum' => []]],
-        description: 'Atomična kupnja - vidi TicketPurchaseService za garanciju protiv pretprodaje. Plaćanje je simulirano, ali potpisano i verificirano (HMAC-SHA256).',
+        description: 'Atomic purchase - see TicketPurchaseService for the anti-overselling guarantee. Payment is simulated, but signed and verified (HMAC-SHA256).',
         parameters: [new OA\Parameter(name: 'event', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['quantity', 'card_name', 'card_number', 'card_expiry', 'card_cvv'],
             properties: [
                 new OA\Property(property: 'quantity', type: 'integer', minimum: 1, maximum: 20, example: 2),
                 new OA\Property(property: 'card_name', type: 'string'),
-                new OA\Property(property: 'card_number', type: 'string', description: 'Vidi SimulatedPaymentGateway::TEST_CARDS za testne brojeve i njihove ishode'),
+                new OA\Property(property: 'card_number', type: 'string', description: 'See SimulatedPaymentGateway::TEST_CARDS for test numbers and their outcomes'),
                 new OA\Property(property: 'card_expiry', type: 'string', example: '12/30'),
                 new OA\Property(property: 'card_cvv', type: 'string', example: '123'),
             ],
         )),
         responses: [
-            new OA\Response(response: 201, description: 'Narudžba uspješna - ulaznice su generirane, email i fiskalizacija su zakazani asinkrono', content: new OA\JsonContent(
+            new OA\Response(response: 201, description: 'Order successful - tickets generated, email and fiscalization scheduled asynchronously', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')],
             )),
-            new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica', content: new OA\JsonContent(
+            new OA\Response(response: 409, description: 'Not enough tickets available', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string', example: 'Nažalost, nema dovoljno dostupnih ulaznica za ovaj događaj.')],
             )),
-            new OA\Response(response: 402, description: 'Kartica odbijena/istekla/otkazana, ili potpis plaćanja nije uspio verifikaciju', content: new OA\JsonContent(
+            new OA\Response(response: 402, description: 'Card declined/expired/cancelled, or the payment signature failed verification', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string', example: 'Kartica je odbijena.')],
             )),
-            new OA\Response(response: 422, description: 'Validacijska greška (npr. neispravan broj kartice)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
+            new OA\Response(response: 422, description: 'Validation error (e.g. an invalid card number)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function purchase(
@@ -135,8 +135,8 @@ class OrderController extends Controller
 
     #[OA\Post(
         path: '/events/{event}/purchase-guest',
-        tags: ['Narudžbe'],
-        description: 'Kupnja bez prijave/računa. Interno se svejedno veže na CRM korisnika (find-or-create po emailu, bez lozinke) - jezgrin princip "korisnik uvijek ostaje isti" vrijedi i za goste.',
+        tags: ['Orders'],
+        description: 'Purchase without logging in/an account. Internally still tied to a CRM user (find-or-create by email, no password) - the core\'s "the user always stays the same" principle holds for guests too.',
         parameters: [new OA\Parameter(name: 'event', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['quantity', 'buyer_type', 'first_name', 'last_name', 'email', 'phone', 'address'],
@@ -148,25 +148,25 @@ class OrderController extends Controller
                 new OA\Property(property: 'email', type: 'string', format: 'email'),
                 new OA\Property(property: 'phone', type: 'string'),
                 new OA\Property(property: 'address', type: 'string'),
-                new OA\Property(property: 'company_name', type: 'string', description: 'Obavezno za buyer_type=business'),
-                new OA\Property(property: 'oib', type: 'string', description: 'Obavezno za buyer_type=business, 11 znamenki s valjanom kontrolnom znamenkom'),
+                new OA\Property(property: 'company_name', type: 'string', description: 'Required for buyer_type=business'),
+                new OA\Property(property: 'oib', type: 'string', description: 'Required for buyer_type=business, 11 digits with a valid check digit'),
                 new OA\Property(property: 'card_name', type: 'string'),
-                new OA\Property(property: 'card_number', type: 'string', description: 'Vidi SimulatedPaymentGateway::TEST_CARDS za testne brojeve i njihove ishode'),
+                new OA\Property(property: 'card_number', type: 'string', description: 'See SimulatedPaymentGateway::TEST_CARDS for test numbers and their outcomes'),
                 new OA\Property(property: 'card_expiry', type: 'string', example: '12/30'),
                 new OA\Property(property: 'card_cvv', type: 'string', example: '123'),
             ],
         )),
         responses: [
-            new OA\Response(response: 201, description: 'Narudžba uspješna - response uključuje guest_token za kasniji pristup narudžbi (GET /orders/{order}?guest_token=...)', content: new OA\JsonContent(
+            new OA\Response(response: 201, description: 'Order successful - the response includes a guest_token for later access to the order (GET /orders/{order}?guest_token=...)', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/Order')],
             )),
-            new OA\Response(response: 409, description: 'Nema dovoljno dostupnih ulaznica', content: new OA\JsonContent(
+            new OA\Response(response: 409, description: 'Not enough tickets available', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string', example: 'Nažalost, nema dovoljno dostupnih ulaznica za ovaj događaj.')],
             )),
-            new OA\Response(response: 402, description: 'Kartica odbijena/istekla/otkazana', content: new OA\JsonContent(
+            new OA\Response(response: 402, description: 'Card declined/expired/cancelled', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'message', type: 'string', example: 'Kartica je odbijena.')],
             )),
-            new OA\Response(response: 422, description: 'Validacijska greška (npr. neispravan OIB ili broj kartice)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
+            new OA\Response(response: 422, description: 'Validation error (e.g. an invalid OIB or card number)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function purchaseAsGuest(

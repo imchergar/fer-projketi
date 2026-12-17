@@ -22,13 +22,13 @@ class UserController extends Controller
 {
     #[OA\Get(
         path: '/users',
-        tags: ['Korisnici'],
+        tags: ['Users'],
         security: [['sanctum' => []]],
         parameters: [
             new OA\Parameter(name: 'search', in: 'query', schema: new OA\Schema(type: 'string')),
             new OA\Parameter(name: 'page', in: 'query', schema: new OA\Schema(type: 'integer')),
         ],
-        responses: [new OA\Response(response: 200, description: 'Stranicirana lista korisnika', content: new OA\JsonContent(properties: [
+        responses: [new OA\Response(response: 200, description: 'Paginated list of users', content: new OA\JsonContent(properties: [
             new OA\Property(property: 'data', type: 'array', items: new OA\Items(ref: '#/components/schemas/User')),
             new OA\Property(property: 'links', ref: '#/components/schemas/PaginationLinks'),
             new OA\Property(property: 'meta', ref: '#/components/schemas/PaginationMeta'),
@@ -46,9 +46,9 @@ class UserController extends Controller
 
     #[OA\Post(
         path: '/users',
-        tags: ['Korisnici'],
+        tags: ['Users'],
         security: [['sanctum' => []]],
-        description: 'Master-only (vidi App\\Enums\\UserRole) - različito od POST /register, koje je javna samoregistracija i nikad ne prima/postavlja ulogu. name/email/password su jedino obavezno; role je opcionalan i default-a na "user" ako se izostavi.',
+        description: 'Master-only (see App\\Enums\\UserRole) - different from POST /register, which is public self-registration and never accepts/sets a role. name/email/password are the only required fields; role is optional and defaults to "user" when omitted.',
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['name', 'email', 'password'],
             properties: [
@@ -59,11 +59,11 @@ class UserController extends Controller
             ],
         )),
         responses: [
-            new OA\Response(response: 201, description: 'Korisnik kreiran', content: new OA\JsonContent(
+            new OA\Response(response: 201, description: 'User created', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/User')],
             )),
-            new OA\Response(response: 403, description: 'Prijavljeni korisnik nije master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 422, description: 'Validacijska greška (npr. email već zauzet, lozinka preslaba)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
+            new OA\Response(response: 403, description: 'The logged-in user is not a master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 422, description: 'Validation error (e.g. email already taken, password too weak)', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function store(StoreUserRequest $request)
@@ -81,12 +81,12 @@ class UserController extends Controller
 
     #[OA\Get(
         path: '/users/{user}',
-        tags: ['Korisnici'],
+        tags: ['Users'],
         security: [['sanctum' => []]],
-        description: 'Profil: osnovni podaci jezgre + sve što dodaju uključeni moduli (npr. "ticketing" s narudžbama/ulaznicama).',
+        description: "Profile: core's basic data + everything the enabled modules add (e.g. \"ticketing\" with orders/tickets).",
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         responses: [
-            new OA\Response(response: 200, description: 'Profil korisnika + modul podaci', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'User profile + module data', content: new OA\JsonContent(
                 properties: [new OA\Property(
                     property: 'data',
                     allOf: [
@@ -95,14 +95,14 @@ class UserController extends Controller
                             new OA\Property(
                                 property: 'modules',
                                 type: 'object',
-                                description: 'Jedan ključ po instaliranom modulu koji obogaćuje profil - npr. "ticketing" => { orders: [...], tickets: [...] }. Jezgra ne zna unaprijed koji moduli postoje (vidi ProfileEnricherRegistry), pa je ovaj oblik namjerno otvoren.',
+                                description: 'One key per installed module that enriches the profile - e.g. "ticketing" => { orders: [...], tickets: [...] }. The core has no advance knowledge of which modules exist (see ProfileEnricherRegistry), so this shape is deliberately open-ended.',
                                 example: ['ticketing' => ['orders' => [], 'tickets' => []]],
                             ),
                         ]),
                     ],
                 )],
             )),
-            new OA\Response(response: 404, description: 'Nepostojeći korisnik', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 404, description: 'No such user', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
         ],
     )]
     public function show(User $user, ProfileEnricherRegistry $registry)
@@ -117,26 +117,26 @@ class UserController extends Controller
 
     #[OA\Put(
         path: '/users/{user}',
-        tags: ['Korisnici'],
+        tags: ['Users'],
         security: [['sanctum' => []]],
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         requestBody: new OA\RequestBody(content: new OA\JsonContent(
-            description: 'Sva polja opcionalna - šalje se samo ono što se mijenja. Promjena "role" je Master-only bez obzira tko je vlasnik računa koji se uređuje.',
+            description: 'All fields optional - only send what\'s changing. Changing "role" is Master-only regardless of who owns the account being edited.',
             properties: [
                 new OA\Property(property: 'name', type: 'string'),
                 new OA\Property(property: 'email', type: 'string', format: 'email'),
-                new OA\Property(property: 'password', type: 'string', format: 'password', description: 'Ostavi prazno/izostavi da lozinka ostane nepromijenjena'),
+                new OA\Property(property: 'password', type: 'string', format: 'password', description: 'Leave blank/omit to keep the current password'),
                 new OA\Property(property: 'role', type: 'string', enum: ['user', 'support', 'operator', 'master']),
             ],
         )),
         responses: [
-            new OA\Response(response: 200, description: 'Korisnik ažuriran', content: new OA\JsonContent(
+            new OA\Response(response: 200, description: 'User updated', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/User')],
             )),
-            new OA\Response(response: 403, description: 'Pokušaj promjene "role" od strane korisnika koji nije master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 404, description: 'Nepostojeći korisnik', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 409, description: 'Pokušaj uklanjanja master uloge zadnjem master korisniku u sustavu', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 422, description: 'Validacijska greška', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
+            new OA\Response(response: 403, description: 'A non-master user attempted to change "role"', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 404, description: 'No such user', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 409, description: 'Attempted to remove the master role from the last master user in the system', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
         ],
     )]
     public function update(UpdateUserRequest $request, User $user)
@@ -170,15 +170,15 @@ class UserController extends Controller
 
     #[OA\Delete(
         path: '/users/{user}',
-        tags: ['Korisnici'],
+        tags: ['Users'],
         security: [['sanctum' => []]],
-        description: 'Master-only (vidi App\\Enums\\UserRole) - isti razlog kao kod kreiranja: brisanje korisnika je dovoljno osjetljiva radnja da mora biti ograničena, ne dostupna bilo kojem prijavljenom računu.',
+        description: 'Master-only (see App\\Enums\\UserRole) - same reason as creation: deleting a user is sensitive enough that it must be restricted, not available to any logged-in account.',
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         responses: [
-            new OA\Response(response: 204, description: 'Korisnik obrisan - prazno tijelo odgovora'),
-            new OA\Response(response: 403, description: 'Prijavljeni korisnik nije master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 404, description: 'Nepostojeći korisnik', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 409, description: 'Pokušaj brisanja zadnjeg master korisnika u sustavu', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 204, description: 'User deleted - empty response body'),
+            new OA\Response(response: 403, description: 'The logged-in user is not a master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 404, description: 'No such user', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 409, description: 'Attempted to delete the last master user in the system', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
         ],
     )]
     public function destroy(User $user)
