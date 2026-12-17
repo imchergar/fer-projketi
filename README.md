@@ -72,7 +72,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-124 tests, focused on: auth + registration, user CRUD/search, public
+127 tests, focused on: auth + registration, user CRUD/search, public
 event browsing, **selling the last ticket under concurrency**,
 **fiscalization is never sent twice** (including a regression test for
 the WithoutOverlapping lock that never expired - see "Fiscalization"
@@ -168,6 +168,21 @@ that shows up in the code:
    migrations under `modules/Ticketing/Database/Migrations`. The only
    dependency runs one way: the module has an FK on `users` (core), the
    core has no idea `ticketing_*` tables exist.
+
+6. **Deleting a user** (`DELETE /api/users/{id}`) goes through the same
+   SPI shape as point 3, in the other direction - "does any module
+   object?" instead of "does any module have data to add?":
+   - `App\Modules\Contracts\UserDeletionGuard` - the interface the core
+     defines, which the module implements (`TicketingUserDeletionGuard`).
+   - `App\Modules\UserDeletionGuardRegistry` - the core's singleton
+     guards register themselves into from `TicketingServiceProvider::boot()`,
+     same as the enricher above.
+   - `UserController::destroy()` only knows about the registry; a module
+     that objects returns a reason, surfaced as a 409, without the core
+     ever knowing which module (or why) in its own code.
+
+   See "Assumptions and intentionally open questions" below for why this
+   exists (a cascade delete used to silently take fiscal records with it).
 
 Adding the next module (e.g. Booking) means: a new folder
 `modules/Booking`, its own `ServiceProvider`, its own `module.php`. Zero
@@ -710,17 +725,40 @@ separate, subsequent fiscal event, not by deleting the original record.
 I'd implement this as an additional job (`ReportStornoToFiscalizationJob`)
 dispatched when a cancellation happens after `fiscalization_status=success`.
 
-**An additional question I noticed:** the migrations for
-`ticketing_orders` and `ticketing_tickets` have `cascadeOnDelete()` on
-`user_id`. Deleting a user from the CRM (`DELETE /api/users/{id}`)
-currently silently deletes their orders/tickets in the module too - which
-is questionable if fiscal records have a legal retention period. I left
-the cascade for simplicity given the time available, but a more correct
-solution would be: soft-deletes on `User`, and an analogous mechanism to
-`ProfileEnricher` - e.g. a `UserDeletionGuard` interface that the core
-calls before deleting ("does anyone object?") which a module implements
-to return an error or handle its own archiving - again without the core
-knowing which module that is.
+**An additional question I noticed (and this one I fixed too):** the
+migrations for `ticketing_orders` and `ticketing_tickets` had
+`cascadeOnDelete()` on `user_id`. Deleting a user from the CRM
+(`DELETE /api/users/{id}`) used to silently delete their orders/tickets in
+the module too - questionable given fiscal records generally carry a
+statutory retention period (see the fiscalization note below). Fixed with
+exactly the design noted here originally:
+
+- **`User` is soft-deleted** (`SoftDeletes`, a new `deleted_at` migration)
+  - the row, and everything referencing it, stays in place; a deleted
+  user just becomes unreachable (can't log in - excluded by Eloquent's
+  default soft-delete scope - and no longer shows up in the user list).
+- **`App\Modules\Contracts\UserDeletionGuard`** - the same SPI shape as
+  `ProfileEnricher`, just "does anyone object?" instead of "does anyone
+  have data to add?" - registered through a core
+  `UserDeletionGuardRegistry` the exact same way `TicketingProfileEnricher`
+  registers itself, so the core still has zero knowledge that Ticketing
+  (or any guard) exists. `UserController::destroy()` asks the registry
+  before deleting; the first module that objects wins, returned as a 409
+  with its own message.
+- **Ticketing implements it** (`TicketingUserDeletionGuard`): objects to
+  deleting any user who has ever placed an order here, fiscalized or not
+  - simpler and safer than trying to distinguish the two, and it can only
+  ever turn a delete into "kept, hidden" instead of "gone", since the user
+  ends up soft-deleted either way once no module objects.
+- **Defense in depth at the database level too:** both FKs changed from
+  `cascadeOnDelete()` to `restrictOnDelete()`. Soft deletes mean the
+  ON DELETE action should never fire in normal use, but a stray raw
+  `DELETE`/`forceDelete()` now fails loudly at the database instead of
+  quietly taking a fiscal record down with it.
+
+Tests: `UserApiTest::test_deleting_a_user_with_a_ticketing_order_is_blocked`,
+`test_deleting_a_user_without_any_ticketing_order_is_not_blocked_by_the_module`,
+`test_a_soft_deleted_user_can_no_longer_log_in`.
 
 **A second additional question I noticed (and this one I fixed, not just
 wrote down):** introducing roles opened up a "last master" problem - how

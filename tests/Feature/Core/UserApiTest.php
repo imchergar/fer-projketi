@@ -5,6 +5,9 @@ namespace Tests\Feature\Core;
 use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Modules\Ticketing\Models\Event;
+use Modules\Ticketing\Services\TicketPurchaseService;
 use Tests\TestCase;
 
 class UserApiTest extends TestCase
@@ -152,7 +155,55 @@ class UserApiTest extends TestCase
         $user = User::factory()->create();
 
         $this->deleteJson("/api/users/{$user->id}")->assertNoContent();
-        $this->assertDatabaseMissing('users', ['id' => $user->id]);
+
+        // Soft delete, not a real row removal - see
+        // App\Modules\UserDeletionGuardRegistry and the migration that
+        // changed ticketing_orders/tickets' user_id FK from
+        // cascadeOnDelete() to restrictOnDelete(): a hard delete would
+        // have silently taken a module's own records (fiscal ones
+        // included) down with it.
+        $this->assertSoftDeleted('users', ['id' => $user->id]);
+    }
+
+    public function test_a_soft_deleted_user_can_no_longer_log_in(): void
+    {
+        // Deliberately not acting as anyone first (not even to perform the
+        // deletion through the API): actingAs('sanctum') switches the
+        // app's default auth guard for the rest of the test, and
+        // Auth::attempt() inside AuthController::login() needs the
+        // default "web" guard, not sanctum's RequestGuard (which has no
+        // attempt() method at all). Soft-deleting directly keeps this
+        // test about one thing: a trashed user is invisible to login.
+        $user = User::factory()->create(['password' => bcrypt('password')]);
+        $user->delete();
+
+        $this->postJson('/api/login', ['email' => $user->email, 'password' => 'password'])
+            ->assertStatus(422);
+    }
+
+    public function test_deleting_a_user_with_a_ticketing_order_is_blocked(): void
+    {
+        Queue::fake();
+
+        $this->authenticatedAsMaster();
+        $buyer = User::factory()->create();
+        $event = Event::factory()->create(['capacity' => 10]);
+        app(TicketPurchaseService::class)->purchase($buyer, $event, 1);
+
+        $this->deleteJson("/api/users/{$buyer->id}")
+            ->assertStatus(409)
+            ->assertJsonPath('message', fn ($message) => str_contains($message, 'Ticketing'));
+
+        $this->assertDatabaseHas('users', ['id' => $buyer->id, 'deleted_at' => null]);
+    }
+
+    public function test_deleting_a_user_without_any_ticketing_order_is_not_blocked_by_the_module(): void
+    {
+        $this->authenticatedAsMaster();
+        $user = User::factory()->create();
+
+        $this->deleteJson("/api/users/{$user->id}")->assertNoContent();
+        $this->assertSoftDeleted('users', ['id' => $user->id]);
     }
 
     public function test_deleting_a_user_requires_the_master_role(): void
@@ -179,7 +230,7 @@ class UserApiTest extends TestCase
         $otherMaster = User::factory()->master()->create();
 
         $this->deleteJson("/api/users/{$otherMaster->id}")->assertNoContent();
-        $this->assertDatabaseMissing('users', ['id' => $otherMaster->id]);
+        $this->assertSoftDeleted('users', ['id' => $otherMaster->id]);
     }
 
     public function test_the_last_masters_role_cannot_be_downgraded(): void

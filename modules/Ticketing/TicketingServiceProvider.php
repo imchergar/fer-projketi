@@ -4,9 +4,11 @@ namespace Modules\Ticketing;
 
 use App\Models\User;
 use App\Modules\ProfileEnricherRegistry;
+use App\Modules\UserDeletionGuardRegistry;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Modules\Ticketing\Enrichers\TicketingProfileEnricher;
+use Modules\Ticketing\Guards\TicketingUserDeletionGuard;
 use Modules\Ticketing\Models\Order;
 use Modules\Ticketing\Services\Fiscalization\FiscalizationClientInterface;
 use Modules\Ticketing\Services\Fiscalization\RandomFiscalizationClient;
@@ -69,5 +71,8 @@ class TicketingServiceProvider extends ServiceProvider
 
         $this->app->make(ProfileEnricherRegistry::class)
             ->register(new TicketingProfileEnricher);
+
+        $this->app->make(UserDeletionGuardRegistry::class)
+            ->register(new TicketingUserDeletionGuard);
     }
 }

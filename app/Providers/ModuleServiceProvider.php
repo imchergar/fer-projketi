@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Modules\ModuleManifest;
 use App\Modules\ProfileEnricherRegistry;
+use App\Modules\UserDeletionGuardRegistry;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -19,6 +20,7 @@ class ModuleServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(ProfileEnricherRegistry::class);
+        $this->app->singleton(UserDeletionGuardRegistry::class);
 
         foreach (ModuleManifest::enabled() as $module) {
             $this->app->register($module->provider);

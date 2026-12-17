@@ -9,6 +9,7 @@ use App\Http\Requests\UpdateUserRequest;
 use App\Http\Resources\UserResource;
 use App\Models\User;
 use App\Modules\ProfileEnricherRegistry;
+use App\Modules\UserDeletionGuardRegistry;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use OpenApi\Attributes as OA;
@@ -181,21 +182,30 @@ class UserController extends Controller
         path: '/users/{user}',
         tags: ['Users'],
         security: [['sanctum' => []]],
-        description: 'Master-only (see App\\Enums\\UserRole) - same reason as creation: deleting a user is sensitive enough that it must be restricted, not available to any logged-in account.',
+        description: 'Master-only (see App\\Enums\\UserRole) - same reason as creation: deleting a user is sensitive enough that it must be restricted, not available to any logged-in account. Soft delete: the row and everything a module recorded against it (orders, tickets, ...) are kept, just no longer reachable through the API - see App\\Modules\\UserDeletionGuardRegistry.',
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         responses: [
-            new OA\Response(response: 204, description: 'User deleted - empty response body'),
+            new OA\Response(response: 204, description: 'User soft-deleted - empty response body'),
             new OA\Response(response: 403, description: 'The logged-in user is not a master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 404, description: 'No such user', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 409, description: 'Attempted to delete the last master user in the system', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 409, description: 'Attempted to delete the last master user in the system, or a module objected (e.g. the user has orders with a legal retention requirement)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
         ],
     )]
-    public function destroy(User $user)
+    public function destroy(User $user, UserDeletionGuardRegistry $registry)
     {
         if ($this->isLastMaster($user)) {
             return response()->json([
                 'message' => 'Ovo je zadnji master korisnik u sustavu - brisanje bi ostavilo CRM bez ikoga tko može kreirati ili promicati korisnike.',
             ], 409);
+        }
+
+        // "Does any module object?" - the core has no idea Ticketing (or
+        // any other module) exists, it only knows this registry. A module
+        // that objects doesn't get to half-delete or archive anything
+        // itself here; it just says no, and the user keeps existing
+        // (soft-deleted or not) exactly as it already was.
+        if ($reason = $registry->firstObjection($user)) {
+            return response()->json(['message' => $reason], 409);
         }
 
         $user->delete();
