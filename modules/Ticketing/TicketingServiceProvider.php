@@ -29,7 +29,7 @@ class TicketingServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        $this->mergeConfigFrom(__DIR__.'/../../config/ticketing.php', 'ticketing');
+        $this->mergeConfigFrom(__DIR__.'/config/ticketing.php', 'ticketing');
 
         $this->app->bind(FiscalizationClientInterface::class, RandomFiscalizationClient::class);
 

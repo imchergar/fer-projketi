@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Simulates a large number of people hitting "buy" on the same event at
-# once and proves two things the task explicitly asks for:
+# once and proves two things:
 #
 #   1. Nobody gets stuck: every purchase request returns in milliseconds
 #      regardless of load, because it does one atomic DB write and queues

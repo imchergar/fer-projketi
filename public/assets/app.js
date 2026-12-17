@@ -281,8 +281,8 @@
                     <td>${escapeHtml(u.email)}</td>
                     <td class="muted">${formatDate(u.created_at)}</td>
                     <td>
-                        <button class="btn btn-sm" data-edit-user="${u.id}">Uredi</button>
-                        <button class="btn btn-sm btn-danger" data-delete-user="${u.id}" data-name="${escapeHtml(u.name)}">Obriši</button>
+                        ${hasRole('master') || u.id === state.me?.id ? `<button class="btn btn-sm" data-edit-user="${u.id}">Uredi</button>` : ''}
+                        ${hasRole('master') ? `<button class="btn btn-sm btn-danger" data-delete-user="${u.id}" data-name="${escapeHtml(u.name)}">Obriši</button>` : ''}
                     </td>
                 </tr>
             `).join('');
@@ -365,7 +365,7 @@
     }
 
     async function deleteUser(id, name) {
-        if (!confirm(`Obrisati korisnika "${name}"? Ovo briše i sve njegove narudžbe/ulaznice.`)) return;
+        if (!confirm(`Obrisati korisnika "${name}"?`)) return;
         try {
             await api(`/users/${id}`, { method: 'DELETE' });
             toast('Korisnik obrisan.', 'success');
@@ -822,7 +822,7 @@
     }
 
     async function pollFiscalization(orderId, guestToken, attempt = 0) {
-        // Budget comfortably covers the worst case from config/ticketing.php:
+        // Budget comfortably covers the worst case from modules/Ticketing/config/ticketing.php:
         // backoff_seconds sums to 110s across 5 attempts, plus up to
         // request_timeout_seconds (8s) per attempt - ~70 * 3s gives headroom
         // above that before the UI gives up polling (the order itself is

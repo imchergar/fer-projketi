@@ -33,4 +33,12 @@ class StoreEventRequest extends FormRequest
         // The shared translation for "name" means a person's name.
         return ['name' => 'naziv'];
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return ['starts_at.after' => 'Datum održavanja mora biti u budućnosti.'];
+    }
 }

@@ -146,8 +146,8 @@ return [
             'formatter' => JsonFormatter::class,
         ],
 
-        // Same mechanism, separate file: payment attempts (purchase /
-        // purchase-guest) are split out of the general API log so an
+        // Same mechanism, separate file: payment attempts (routes that
+        // set 'log_channel' => 'payments') are split out of the general API log so an
         // operator looking for "what happened with this charge" isn't
         // scrolling through every /api/events or /api/users call from the
         // same day to find it.

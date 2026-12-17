@@ -259,4 +259,22 @@ class AdminTest extends TestCase
 
         Hash::shouldHaveReceived('check')->once();
     }
+
+    public function test_cancelling_twice_returns_the_tickets_only_once(): void
+    {
+        Queue::fake();
+        $event = Event::factory()->create(['capacity' => 10, 'tickets_sold' => 0]);
+        $purchases = app(TicketPurchaseService::class);
+        $order = $purchases->purchase(User::factory()->create(), $event, 3);
+        $purchases->purchase(User::factory()->create(), $event, 2);
+        $auth = $this->basicAuthAs(UserRole::Operator);
+
+        foreach ([1, 2] as $click) {
+            $this->withServerVariables($auth)
+                ->post("/admin/ticketing/orders/{$order->id}/cancel")
+                ->assertRedirect();
+        }
+
+        $this->assertSame(2, $event->fresh()->tickets_sold);
+    }
 }

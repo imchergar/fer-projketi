@@ -14,7 +14,7 @@ interface ProfileEnricher
 {
     /**
      * Key under which this module's data appears in the profile response,
-     * e.g. "ticketing".
+     * e.g. "booking".
      */
     public function key(): string;
 

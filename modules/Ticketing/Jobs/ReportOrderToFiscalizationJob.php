@@ -10,6 +10,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
 use Modules\Ticketing\Enums\FiscalizationStatus;
+use Modules\Ticketing\Enums\OrderStatus;
 use Modules\Ticketing\Models\Order;
 use Modules\Ticketing\Services\Fiscalization\FiscalizationClientInterface;
 use Modules\Ticketing\Services\Fiscalization\FiscalizationException;
@@ -82,6 +83,12 @@ class ReportOrderToFiscalizationJob implements ShouldBeUnique, ShouldQueue
         $order = Order::find($this->orderId);
 
         if (! $order || $order->fiscalization_status === FiscalizationStatus::Success) {
+            return;
+        }
+
+        // Cancelled while it was still waiting in the queue (or between
+        // retries): there is no sale left to report.
+        if ($order->status === OrderStatus::Cancelled) {
             return;
         }
 

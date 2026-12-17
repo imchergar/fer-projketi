@@ -136,28 +136,41 @@ class AdminController extends Controller
     /**
      * Storno: releases the reserved tickets back to the event's pool and
      * marks the order cancelled. Does NOT retroactively alter a fiscal
-     * record that already succeeded - see README "Assumptions and
-     * intentionally open questions" for why that needs a separate storno
+     * record that already succeeded - see README "Design
+     * decisions and trade-offs" for why that needs a separate storno
      * receipt instead, which this intentionally does not fabricate.
      */
     public function cancel(Order $order)
     {
-        if ($order->status === OrderStatus::Cancelled) {
-            return back()->with('admin_status', "Narudžba #{$order->id} je već stornirana.");
-        }
+        $cancelled = DB::transaction(function () use ($order) {
+            // Conditional UPDATE, same idea as the purchase itself: of two
+            // simultaneous clicks only one may return the tickets.
+            $updated = Order::whereKey($order->id)
+                ->where('status', '!=', OrderStatus::Cancelled)
+                ->update(['status' => OrderStatus::Cancelled]);
 
-        DB::transaction(function () use ($order) {
+            if ($updated === 0) {
+                return false;
+            }
+
             DB::table('ticketing_events')
                 ->where('id', $order->event_id)
                 ->decrement('tickets_sold', $order->quantity);
 
-            $order->update(['status' => OrderStatus::Cancelled]);
+            return true;
         });
 
+        if (! $cancelled) {
+            return back()->with('admin_status', "Narudžba #{$order->id} je već stornirana.");
+        }
+
+        $order->refresh();
         $message = "Narudžba #{$order->id} stornirana, {$order->quantity} ulaznica vraćeno u ponudu.";
 
         if ($order->fiscalization_status === FiscalizationStatus::Success) {
             $message .= ' Upozorenje: narudžba je već bila fiskalizirana - ovo ne poništava fiskalni zapis, potreban je zaseban storno račun.';
+        } elseif ($order->fiscalization_status === FiscalizationStatus::InProgress) {
+            $message .= ' Upozorenje: prijava fiskalizaciji je upravo u tijeku - ako uspije, potreban je zaseban storno račun.';
         }
 
         return back()->with('admin_status', $message);
@@ -173,6 +186,10 @@ class AdminController extends Controller
      */
     public function resendFiscalization(Order $order)
     {
+        if ($order->status === OrderStatus::Cancelled) {
+            return back()->with('admin_status', "Narudžba #{$order->id} je stornirana i ne prijavljuje se fiskalizaciji.");
+        }
+
         ReportOrderToFiscalizationJob::dispatch($order->id);
 
         return back()->with('admin_status', "Fiskalizacija ponovno poslana u red za narudžbu #{$order->id}.");

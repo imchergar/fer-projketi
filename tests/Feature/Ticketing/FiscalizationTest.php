@@ -177,4 +177,17 @@ class FiscalizationTest extends TestCase
             ->assertJsonPath('data.fiscalization.status', 'success')
             ->assertJsonPath('data.fiscalization.confirmation_number', 'ABC123');
     }
+
+    public function test_an_order_cancelled_while_queued_is_never_reported(): void
+    {
+        $order = $this->makeOrder();
+        $order->update(['status' => OrderStatus::Cancelled]);
+
+        $client = $this->mock(FiscalizationClientInterface::class);
+        $client->shouldNotReceive('report');
+
+        (new ReportOrderToFiscalizationJob($order->id))->handle($client);
+
+        $this->assertNotSame(FiscalizationStatus::Success, $order->fresh()->fiscalization_status);
+    }
 }

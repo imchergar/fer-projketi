@@ -58,7 +58,8 @@ class Order extends Model
 
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        // A deleted user's orders are kept, and still name their buyer.
+        return $this->belongsTo(User::class)->withTrashed();
     }
 
     public function event(): BelongsTo

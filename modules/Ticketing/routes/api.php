@@ -21,14 +21,17 @@ use Modules\Ticketing\Http\Controllers\TicketController;
 // all: it's a Master-only action in the admin panel (routes/admin.php).
 Route::get('events', [EventController::class, 'index']);
 Route::get('events/{event}', [EventController::class, 'show']);
-Route::post('events/{event}/purchase-guest', [OrderController::class, 'purchaseAsGuest']);
 Route::get('orders/{order}', [OrderController::class, 'show']);
 Route::get('tickets/{ticket:code}/barcode', [TicketController::class, 'barcode']);
 
 Route::middleware('auth:sanctum')->group(function () {
-    Route::post('events/{event}/purchase', [OrderController::class, 'purchase']);
-
     Route::get('orders', [OrderController::class, 'index']);
+});
+
+// Payment attempts get their own log file (see App\Http\Middleware\LogApiRequests).
+Route::group(['log_channel' => 'payments'], function () {
+    Route::post('events/{event}/purchase-guest', [OrderController::class, 'purchaseAsGuest']);
+    Route::post('events/{event}/purchase', [OrderController::class, 'purchase'])->middleware('auth:sanctum');
 });
 
 // Door check-in - an operator action, not a customer one, so it's gated

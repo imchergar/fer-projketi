@@ -81,7 +81,7 @@ services:
       app:
         condition: service_healthy
     # No --tries flag: ReportOrderToFiscalizationJob defines its own $tries
-    # and backoff() from config/ticketing.php, which take precedence anyway.
+    # and backoff() from modules/Ticketing/config/ticketing.php, which take precedence anyway.
     command: php artisan queue:work --max-time=3600
 
   mysql:

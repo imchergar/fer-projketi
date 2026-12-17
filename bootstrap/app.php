@@ -33,7 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // an AuthenticationException to handle).
         $middleware->redirectGuestsTo(fn () => null);
 
-        // 'admin.basic' guards the Ticketing admin panel against a real
+        // 'admin.basic' guards module admin panels against a real
         // CRM user's role (see EnsureBasicAdminAuth). 'swagger.basic'
         // guards the API docs with a single shared credential instead
         // (see EnsureSwaggerBasicAuth) - read-only reference material, not
@@ -58,6 +58,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(prepend: [LogApiRequests::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Every /api route is JSON-only, whatever Accept header the client
+        // sent. Without this, a validation error or a failed login from a
+        // client that doesn't ask for JSON (plain curl) is a 302 redirect.
+        $exceptions->shouldRenderJsonWhen(
+            fn (Request $request) => $request->is('api/*') || $request->expectsJson()
+        );
+
         // Belt and braces: even with the above in place, Laravel's default
         // unauthenticated() handler still falls back to route('login') for
         // any request that doesn't explicitly ask for JSON (e.g. a bare
@@ -113,7 +120,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         // Catch-all for any other abort()/abort_unless()/abort_if() call -
-        // e.g. OrderController::show()'s abort_unless(..., 403, '...').
+        // e.g. a controller's abort_unless(..., 403, '...').
         // Registered last (and type-hinted on the common base class) so
         // the two more specific handlers above still take the 404/405
         // cases first; this only ever runs for a status code neither of

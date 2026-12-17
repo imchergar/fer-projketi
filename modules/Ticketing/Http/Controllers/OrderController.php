@@ -177,10 +177,12 @@ class OrderController extends Controller
         $data = $request->validated();
 
         // Every order still belongs to a CRM User (the core's "the user
-        // always stays the same" principle from the brief holds for
-        // guests too) - found or created by email, with no usable
-        // password: a guest never gets a login session.
-        $user = User::firstOrCreate(
+        // always stays the same" principle holds for guests too) - found
+        // or created by email, with no usable password: a guest never gets
+        // a login session. withTrashed() because a soft-deleted user still
+        // owns their (unique) email: the order is attached to that same
+        // person, whose account stays deleted.
+        $user = User::withTrashed()->firstOrCreate(
             ['email' => $data['email']],
             [
                 'name' => $data['buyer_type'] === 'business'

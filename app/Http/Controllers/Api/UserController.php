@@ -84,7 +84,7 @@ class UserController extends Controller
         path: '/users/{user}',
         tags: ['Users'],
         security: [['sanctum' => []]],
-        description: "Profile: core's basic data + everything the enabled modules add (e.g. \"ticketing\" with orders/tickets). Anyone may view their own profile; viewing someone else's requires role \"support\" or above.",
+        description: "Profile: core's basic data + everything the enabled modules add (one key per module). Anyone may view their own profile; viewing someone else's requires role \"support\" or above.",
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         responses: [
             new OA\Response(response: 200, description: 'User profile + module data', content: new OA\JsonContent(
@@ -96,8 +96,8 @@ class UserController extends Controller
                             new OA\Property(
                                 property: 'modules',
                                 type: 'object',
-                                description: 'One key per installed module that enriches the profile - e.g. "ticketing" => { orders: [...], tickets: [...] }. The core has no advance knowledge of which modules exist (see ProfileEnricherRegistry), so this shape is deliberately open-ended.',
-                                example: ['ticketing' => ['orders' => [], 'tickets' => []]],
+                                description: 'One key per installed module that enriches the profile. The core has no advance knowledge of which modules exist (see ProfileEnricherRegistry), so this shape is deliberately open-ended.',
+                                example: ['booking' => ['reservations' => []]],
                             ),
                         ]),
                     ],
@@ -129,6 +129,7 @@ class UserController extends Controller
         path: '/users/{user}',
         tags: ['Users'],
         security: [['sanctum' => []]],
+        description: 'Anyone may edit their own account; editing someone else\'s is Master-only.',
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         requestBody: new OA\RequestBody(content: new OA\JsonContent(
             description: 'All fields optional - only send what\'s changing. Changing "role" is Master-only regardless of who owns the account being edited.',
@@ -143,7 +144,7 @@ class UserController extends Controller
             new OA\Response(response: 200, description: 'User updated', content: new OA\JsonContent(
                 properties: [new OA\Property(property: 'data', ref: '#/components/schemas/User')],
             )),
-            new OA\Response(response: 403, description: 'A non-master user attempted to change "role"', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 403, description: 'A non-master attempted to edit someone else, or to change "role"', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 404, description: 'No such user', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 409, description: 'Attempted to remove the master role from the last master user in the system', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 422, description: 'Validation error', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
@@ -151,6 +152,12 @@ class UserController extends Controller
     )]
     public function update(UpdateUserRequest $request, User $user)
     {
+        // This can set an email and a password, so editing someone else is
+        // a full account takeover - Master-only, same as creating one.
+        if ($request->user()->id !== $user->id && ! $request->user()->hasRole(UserRole::Master)) {
+            return response()->json(['message' => 'Samo možete uređivati vlastiti profil.'], 403);
+        }
+
         if ($request->has('role') && ! $request->user()->hasRole(UserRole::Master)) {
             return response()->json(['message' => 'Samo master korisnici mogu mijenjati ulogu.'], 403);
         }
@@ -182,13 +189,13 @@ class UserController extends Controller
         path: '/users/{user}',
         tags: ['Users'],
         security: [['sanctum' => []]],
-        description: 'Master-only (see App\\Enums\\UserRole) - same reason as creation: deleting a user is sensitive enough that it must be restricted, not available to any logged-in account. Soft delete: the row and everything a module recorded against it (orders, tickets, ...) are kept, just no longer reachable through the API - see App\\Modules\\UserDeletionGuardRegistry.',
+        description: 'Master-only (see App\\Enums\\UserRole) - same reason as creation: deleting a user is sensitive enough that it must be restricted, not available to any logged-in account. Soft delete: the row and everything a module recorded against it are kept, just no longer reachable through the API - see App\\Modules\\UserDeletionGuardRegistry.',
         parameters: [new OA\Parameter(name: 'user', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))],
         responses: [
             new OA\Response(response: 204, description: 'User soft-deleted - empty response body'),
             new OA\Response(response: 403, description: 'The logged-in user is not a master', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
             new OA\Response(response: 404, description: 'No such user', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
-            new OA\Response(response: 409, description: 'Attempted to delete the last master user in the system, or a module objected (e.g. the user has orders with a legal retention requirement)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
+            new OA\Response(response: 409, description: 'Attempted to delete the last master user in the system, or a module objected (e.g. it holds records that must be retained)', content: new OA\JsonContent(ref: '#/components/schemas/ErrorMessage')),
         ],
     )]
     public function destroy(User $user, UserDeletionGuardRegistry $registry)
@@ -199,8 +206,8 @@ class UserController extends Controller
             ], 409);
         }
 
-        // "Does any module object?" - the core has no idea Ticketing (or
-        // any other module) exists, it only knows this registry. A module
+        // "Does any module object?" - the core has no idea which
+        // modules exist, it only knows this registry. A module
         // that objects doesn't get to half-delete or archive anything
         // itself here; it just says no, and the user keeps existing
         // (soft-deleted or not) exactly as it already was.

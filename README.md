@@ -92,7 +92,7 @@ docker compose exec app php artisan test
 php artisan test
 ```
 
-132 tests, covering: auth + registration, user CRUD/search, public event
+138 tests, covering: auth + registration, user CRUD/search, public event
 browsing, **selling the last ticket under concurrency**, **fiscalization
 is never sent twice** (including a regression test for the
 `WithoutOverlapping` lock that never expired - see "Fiscalization"
@@ -157,6 +157,10 @@ core never references the module. Concretely:
    approach works for one module, but "however many modules" means
    touching a shared file every time a module is added. Discovery by
    convention removes that entirely.
+
+   The module's own config lives with it too
+   (`modules/Ticketing/config/ticketing.php`), as do its Swagger schemas
+   (`modules/Ticketing/OpenApi/Schemas.php`).
 
    Enabling/disabling works through an env variable, with the decision
    living in the module's own `module.php`, not the core's config file:
@@ -437,7 +441,7 @@ levels (each guards against a different failure scenario):
    how real fiscalization/payment services behave with an idempotency
    key the client sends.
 
-Retry: `$tries` and `backoff()` are read from `config/ticketing.php`
+Retry: `$tries` and `backoff()` are read from `modules/Ticketing/config/ticketing.php`
 (default 5 attempts, backoff 5/15/30/60/120s). After the last failed
 attempt, `failed()` marks the order as `fiscalization_status=failed` -
 visible on `GET /api/orders/{id}` and on the user's profile.
@@ -559,10 +563,10 @@ directly):
 
 | Role | Can |
 |---|---|
-| `user` (default) | Nothing special - a plain CRM customer, only uses their own account via the API (can still view their own profile via `GET /users/{their own id}`). |
+| `user` (default) | Nothing special - a plain CRM customer, only uses their own account via the API (can still view and edit their own profile via `/users/{their own id}`). |
 | `support` | + Open the admin panel (Overview, Orders list, Logs) - view-only. Also the minimum to browse the full user list (`GET /users`) or view someone *else's* profile (`GET /users/{id}`) - the UI's "Users" tab stays hidden below this role, and doesn't even fetch the list. |
 | `operator` | + Do something on the admin panel: storno an order, resend fiscalization, scan a ticket at the door. |
-| `master` | + Create and delete users (`POST`/`DELETE /api/users`) and change someone else's role, and create events in the admin panel. The last master can neither be deleted nor demoted - see "Design decisions and trade-offs". |
+| `master` | + Create, edit and delete any user (`POST`/`PUT`/`DELETE /api/users`), change someone else's role, and create events in the admin panel. The last master can neither be deleted nor demoted - see "Design decisions and trade-offs". |
 
 The admin panel is protected by HTTP Basic Auth that is **not checked
 against a shared password**, but against a real CRM user - email as the
@@ -779,11 +783,10 @@ systems (hide, don't destroy), and matters for fiscal/accounting records
 that shouldn't be deleted just because a feature is toggled off.
 
 **Cancellation while a fiscalization report is in flight.**
-Order cancellation itself isn't implemented yet, but the design for it
-follows directly from how fiscalization already works: `handle()` would,
-alongside the existing `fiscalization_status` check, also check whether
-the order was cancelled in the meantime, and skip the call if so. The
-harder case is when the external call is already in flight, or already
+An order can be cancelled from the admin panel ("Storno"). If its report is
+still waiting in the queue or between retries, `handle()` sees the order is
+cancelled and skips the call - there is no sale left to report. The
+harder case, which is documented but not implemented, is when the external call is already in flight, or already
 succeeded before the cancellation was recorded - at that point there's no
 point pretending the report wasn't sent. Real fiscalization (Croatian
 included, see "Fiscalization 2.0" above) handles this with a **storno
@@ -881,7 +884,8 @@ verifiable with its own regression test:
    `support`+ to view someone else's; the "Users" tab and its "+ New
    user" button are hidden client-side below the relevant role, and the
    app never fetches the user list for a plain customer in the first
-   place.
+   place. Editing someone else (`PUT /users/{id}`) is `master`-only: it can
+   set a password, so anything looser would be an account takeover.
 5. **Validation errors are in Croatian, matching the rest of the app.**
    `lang/hr/validation.php` (plus `auth.php`/`pagination.php` for
    completeness) covers every stock Laravel rule ("required", "email",

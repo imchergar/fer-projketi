@@ -11,8 +11,8 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * Records every API request/response for the admin "Logovi" view (see
- * Ticketing's AdminController::logs(), via App\Services\ApiLogReader).
+ * Records every API request/response for the admin "Logovi" view (read
+ * back via App\Services\ApiLogReader).
  * Writes to plain daily log files (config/logging.php: "api_requests" and
  * "payments" channels), not a database table - a busy server logging
  * every request as a DB row (full bodies included) turns that table into
@@ -37,12 +37,11 @@ class LogApiRequests
     private const REDACTED_FIELDS = ['password', 'password_confirmation', 'card_number', 'card_cvv'];
 
     /**
-     * Any path containing this is a payment attempt (both
-     * /events/{id}/purchase and /events/{id}/purchase-guest match) and
-     * goes to its own log file instead of the general one - see
-     * config/logging.php's "payments" channel.
+     * Route group attribute naming the log channel for that group's
+     * traffic, e.g. ['log_channel' => 'payments']. Routes opt in, so this
+     * class needs no knowledge of which URLs belong to which module.
      */
-    private const PAYMENT_PATH_MARKER = '/purchase';
+    private const CHANNEL_ATTRIBUTE = 'log_channel';
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -90,7 +89,7 @@ class LogApiRequests
         $status = $response->getStatusCode();
         $path = '/'.ltrim($request->path(), '/');
 
-        $channel = str_contains($path, self::PAYMENT_PATH_MARKER) ? 'payments' : 'api_requests';
+        $channel = $request->route()?->getAction(self::CHANNEL_ATTRIBUTE) ?? 'api_requests';
 
         // One JSON object per line (JsonFormatter on both channels, see
         // config/logging.php) - this exact field set is what

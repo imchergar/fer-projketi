@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\Hash;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Protects the operator-facing surfaces (Swagger UI, the Ticketing admin
- * dashboard) with HTTP Basic Auth - but checked against a real CRM user's
+ * Protects the operator-facing surfaces (module admin
+ * dashboards) with HTTP Basic Auth - but checked against a real CRM user's
  * email/password, not a single shared credential. Logging into one of
  * these surfaces now means proving you *are* a specific person with an
  * elevated role, not just "whoever was handed the one admin password" -

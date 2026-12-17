@@ -41,8 +41,8 @@ class TicketPurchaseService
      * $buyer, when given, records who actually placed a guest order (no
      * CRM login) - see Modules\Ticketing\Http\Controllers\GuestOrderController.
      * $user still always gets set (found-or-created by email) so every
-     * order - guest or not - stays tied to a CRM user, same as the core
-     * assignment's "the user always stays the same" principle.
+     * order - guest or not - stays tied to a CRM user, per the core's
+     * "the user always stays the same" principle.
      *
      * $card drives the simulated gateway's outcome (see
      * SimulatedPaymentGateway::TEST_CARDS) - defaults to an always-approved

@@ -147,4 +147,18 @@ class GuestCheckoutTest extends TestCase
             ->getJson("/api/orders/{$order->id}")
             ->assertForbidden();
     }
+
+    public function test_a_guest_can_buy_with_the_email_of_a_deleted_user_without_reviving_the_account(): void
+    {
+        Queue::fake();
+        $event = Event::factory()->create(['capacity' => 10]);
+        $user = User::factory()->create(['email' => 'ana@example.com']);
+        $user->delete();
+
+        $this->postJson("/api/events/{$event->id}/purchase-guest", $this->individualPayload())
+            ->assertCreated();
+
+        $this->assertSame(1, $user->ticketingOrders()->count());
+        $this->assertSoftDeleted($user);
+    }
 }

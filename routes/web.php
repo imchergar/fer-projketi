@@ -3,7 +3,7 @@
 use Illuminate\Support\Facades\Route;
 
 // Single-page test harness for the API - plain HTML/CSS/JS, no build step
-// (see public/assets/app.js). It is not part of the graded architecture;
+// (see public/assets/app.js). It is not part of the service architecture;
 // it just exercises the same /api/* endpoints a real client would.
 //
 // /placanje/* are real, separately-navigable pages (not a modal) so the

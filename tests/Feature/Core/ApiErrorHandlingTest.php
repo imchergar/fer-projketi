@@ -99,4 +99,12 @@ class ApiErrorHandlingTest extends TestCase
         $response->assertJsonMissingPath('trace');
         $response->assertJsonMissingPath('file');
     }
+
+    public function test_a_validation_error_is_json_without_an_explicit_accept_header(): void
+    {
+        $response = $this->call('POST', '/api/login', server: ['HTTP_ACCEPT' => '*/*']);
+
+        $response->assertStatus(422);
+        $response->assertJsonValidationErrors(['email', 'password']);
+    }
 }

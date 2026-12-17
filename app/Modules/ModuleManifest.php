@@ -17,7 +17,7 @@ namespace App\Modules;
  * module.php is deliberately plain PHP returning an array (like any
  * Laravel config file) rather than a static JSON manifest, so a module can
  * call env() in its own 'enabled' key exactly the way config/*.php always
- * could - e.g. 'enabled' => env('TICKETING_MODULE_ENABLED', true). Being
+ * could - e.g. 'enabled' => env('BOOKING_MODULE_ENABLED', true). Being
  * outside config/, it's also never swept up by `php artisan config:cache`,
  * so a module's enabled flag always reflects the current environment.
  */

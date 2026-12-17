@@ -5,6 +5,7 @@ namespace Tests\Feature\Core;
 use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 use Modules\Ticketing\Models\Event;
 use Modules\Ticketing\Services\TicketPurchaseService;
@@ -125,9 +126,32 @@ class UserApiTest extends TestCase
         $this->assertSame(UserRole::User, User::where('email', 'attacker@example.com')->first()->role);
     }
 
-    public function test_it_updates_a_user(): void
+    public function test_only_a_master_can_edit_someone_elses_account(): void
     {
-        $this->authenticated();
+        $target = User::factory()->create(['password' => bcrypt('original-password')]);
+
+        foreach ([UserRole::User, UserRole::Support, UserRole::Operator] as $role) {
+            $this->actingAs(User::factory()->create(['role' => $role]), 'sanctum')
+                ->putJson("/api/users/{$target->id}", ['email' => 'taken-over@example.com', 'password' => 'attacker-password'])
+                ->assertForbidden();
+        }
+
+        $this->assertSame($target->email, $target->fresh()->email);
+        $this->assertTrue(Hash::check('original-password', $target->fresh()->password));
+    }
+
+    public function test_a_user_can_edit_their_own_account(): void
+    {
+        $user = $this->authenticated();
+
+        $this->putJson("/api/users/{$user->id}", ['name' => 'Novo Ime'])
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Novo Ime');
+    }
+
+    public function test_a_master_can_edit_any_user(): void
+    {
+        $this->authenticatedAsMaster();
         $user = User::factory()->create();
 
         $this->putJson("/api/users/{$user->id}", ['name' => 'Novo Ime'])

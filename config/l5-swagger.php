@@ -10,7 +10,7 @@ return [
     'documentations' => [
         'default' => [
             'api' => [
-                'title' => 'CRM Ticketing API docs',
+                'title' => 'CRM API docs',
             ],
 
             'routes' => [
