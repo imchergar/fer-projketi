@@ -68,7 +68,7 @@ seq 1 "$TOTAL" | xargs -P "$CONCURRENCY" -I{} bash -c '
     http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 25 \
         -X POST "'"$BASE_URL"'/api/events/'"$EVENT_ID"'/purchase" \
         -H "Authorization: Bearer '"$TOKEN"'" -H "Content-Type: application/json" -H "Accept: application/json" \
-        -d "{\"quantity\":1}")
+        -d "{\"quantity\":1,\"card_name\":\"Load Test\",\"card_number\":\"4242424242424242\",\"card_expiry\":\"12/30\",\"card_cvv\":\"123\"}")
     echo "$http_code $?" >> "'"$WORKDIR"'/results.txt"
 '
 

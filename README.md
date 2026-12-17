@@ -68,7 +68,7 @@ TOKEN=$(curl -s -X POST localhost:8000/api/login -H 'Content-Type: application/j
   -d '{"email":"<seeded-email>","password":"<seeded-password>"}' | jq -r .data.token)
 
 curl -s -X POST localhost:8000/api/events/2/purchase -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"quantity":2}'
+  -H 'Content-Type: application/json' -d '{"quantity":2,"card_name":"Test Buyer","card_number":"4242424242424242","card_expiry":"12/30","card_cvv":"123"}'
 curl -s localhost:8000/api/orders/1 -H "Authorization: Bearer $TOKEN"   # fiscalization status + payment
 curl -s localhost:8000/api/users/1 -H "Authorization: Bearer $TOKEN"   # profile + module data
 ```

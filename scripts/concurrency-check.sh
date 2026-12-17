@@ -35,7 +35,8 @@ for i in $(seq 1 "$BUYERS"); do
     curl -s -o "/tmp/concurrency-check/$i.json" -w "%{http_code}\n" \
         -X POST "$BASE_URL/api/events/$EVENT_ID/purchase" \
         -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Accept: application/json" \
-        -d '{"quantity":1}' > "/tmp/concurrency-check/$i.status" &
+        -d '{"quantity":1,"card_name":"Concurrency Check","card_number":"4242424242424242","card_expiry":"12/30","card_cvv":"123"}' \
+        > "/tmp/concurrency-check/$i.status" &
 done
 wait
 
